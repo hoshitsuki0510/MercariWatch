@@ -120,9 +120,14 @@ $previousEncoding = [Console]::OutputEncoding
 try {
     [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
     $info = Invoke-ReleaseApi ''
-    if ($info.full_name -cne $repo -or $info.owner.id -ne 244262344 -or $info.visibility -ne 'public' -or !$info.permissions.push) {
-        throw 'Check the public repository and GitHub CLI write access.'
+    if ($info.full_name -cne $repo -or $info.owner.id -ne 244262344 -or $info.visibility -ne 'public') {
+        throw 'Unexpected repository, owner or visibility.'
     }
+    # Installation tokens need contents:write, not the user permissions.push field.
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        if ($env:GITHUB_REPOSITORY -cne $repo -or $env:GITHUB_REF -cne 'refs/heads/main' -or
+            $env:GITHUB_SHA -cne $PublicSha -or !$env:GH_TOKEN) { throw 'Unexpected release workflow context.' }
+    } elseif (!$info.permissions.push) { throw 'Check GitHub CLI write access.' }
     Assert-ReleaseTarget
     $projectFile = Invoke-ReleaseApi "/contents/client/MercariWatch.csproj?ref=$PublicSha"
     [xml]$remote = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($projectFile.content)).TrimStart([char]0xFEFF)

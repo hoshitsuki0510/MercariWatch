@@ -22,6 +22,10 @@
 .\installer\Test-Msi.ps1
 ```
 
+在公开仓库中，打开 [Windows MSI](https://github.com/hoshitsuki0510/MercariWatch/actions/workflows/windows-msi.yml)，选择 Run workflow 和 main 分支。提供公开 HTTPS 推送地址或预先设置仓库变量 `WATCH_PUBLIC_ORIGIN`。这里会进入公开安装包，只填域名，禁止粘贴密钥。默认仅构建并测试。勾选发布后，工作流会为当前版本上传 MSI 和校验文件，核验通过后设为最新正式版。可在 `docs/releases/vX.Y.Z.md` 中编写新版本说明，已有草稿优先保留草稿内容。
+
+也可以在本机发布。
+
 1. 增加 `client/MercariWatch.csproj` 中的三段版本号，运行测试并打包。公共配置仅含 HTTPS 来源。机主资料始终放在安装目录和 Git 之外。
 2. 将通过测试的源码同步到公开仓库 main，可先为 `vX.Y.Z` 写好正式版草稿。使用已登录的 GitHub CLI 运行 `.\installer\Publish-Release.ps1 -PublicSha $reviewedMain`，其中 `$reviewedMain` 是已审核的公开 main 提交的 40 位 SHA。添加 `-Publish` 后上传 MSI 和校验文件，核对 GitHub 附件摘要，再发布正式版。脚本不会覆盖已发布的版本。
 3. 客户端只接受版本更高、名称及地址匹配且 GitHub 提供 SHA-256 摘要的 MSI。先下载到临时文件，核对大小和摘要后才交给 Windows Installer。核对 GitHub 账号 ID 和下载来源可避免跟随仓库改名跳转。文件摘要用于检测传输损坏，发布者仍需妥善保护 GitHub 账号。
