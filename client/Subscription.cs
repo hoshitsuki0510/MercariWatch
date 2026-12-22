@@ -75,6 +75,20 @@ sealed class Subscription(string folder, string package)
         return true;
     }
 
+    static string FailureReason(Exception error, bool connected) => error switch
+    {
+        OperationCanceledException or TimeoutException when connected => "长时间未收到推送服务响应",
+        OperationCanceledException or TimeoutException => "连接推送服务超时",
+        HttpRequestException { StatusCode: { } status } => $"读取设置失败（HTTP {(int)status}）",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "无法解析推送服务地址",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => "无法建立安全连接",
+        JsonException when connected => "收到的推送数据格式异常",
+        JsonException => "无法读取推送设置",
+        WebSocketException or IOException when connected => "实时推送连接已中断",
+        WebSocketException or HttpRequestException => "暂时无法连接推送服务",
+        _ => "暂时无法接收提醒"
+    };
+
     public async Task Run(CancellationToken ct)
     {
         int wait = 2;
@@ -122,7 +136,11 @@ sealed class Subscription(string folder, string package)
                     do
                     {
                         if (length == buffer.Length) throw new IOException();
-                        part = await ws.ReceiveAsync(buffer.AsMemory(length), deadline.Token);
+                        try { part = await ws.ReceiveAsync(buffer.AsMemory(length), deadline.Token); }
+                        catch (Exception) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+                        {
+                            throw new TimeoutException();
+                        }
                         if (part.MessageType != WebSocketMessageType.Text) throw new IOException();
                         length += part.Count;
                     } while (!part.EndOfMessage);
@@ -142,9 +160,9 @@ sealed class Subscription(string folder, string package)
                 Problem?.Invoke("无法读取推送配置，请尝试修复安装。");
                 return;
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                Problem?.Invoke("暂时无法接收提醒，正在自动重试");
+                Problem?.Invoke($"{FailureReason(error, socket != null)}，{wait} 秒后自动重试。");
             }
             finally { socket = null; api = null; }
             try { await Task.Delay(wait * 1000, ct); }

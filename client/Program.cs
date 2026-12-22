@@ -53,19 +53,35 @@ internal static class Program
     }
 }
 
-internal partial class AlertCard : Button
+internal partial class AlertCard : System.Windows.Controls.Grid
 {
-    public AlertCard(Alert item, string url)
+    public static string PriceSummary(Alert item) => item.Count > 1
+        ? $"{item.Count} 张共 ¥{item.Total} · 每张 ¥{item.Unit}" : $"¥{item.Total}";
+
+    public AlertCard(Alert item, string url, Action<AlertCard> dismiss)
     {
         InitializeComponent();
         Kind.Text = item.Kind;
         Product.Text = item.Title;
         Stamp.Text = DateTime.Now.ToString("HH:mm");
-        Price.Text = $"¥{item.Unit}";
-        Unit.Text = item.Count == 1 ? "/ 张" : $"/ 张   {item.Count} 张共 ¥{item.Total}";
-        ToolTip = item.Title + "\n打开商品详情";
-        System.Windows.Automation.AutomationProperties.SetName(this, $"{item.Kind} {item.Title} 每张 {item.Unit} 元");
-        Click += (_, _) => Program.Open(url);
+        Price.Text = $"¥{item.Total}";
+        if (item.Count > 1)
+        {
+            Unit.Text = $"{item.Count} 张 · 每张 ¥{item.Unit}";
+            Unit.Visibility = Visibility.Visible;
+        }
+        OpenProduct.ToolTip = item.Title + "\n打开商品详情";
+        System.Windows.Automation.AutomationProperties.SetName(OpenProduct, $"{item.Kind} {item.Title} {PriceSummary(item)}");
+        OpenProduct.Click += (_, _) => Program.Open(url);
+        Dismiss.Click += (_, _) => dismiss(this);
+        MouseEnter += (_, _) => HighlightCard(1);
+        MouseLeave += (_, _) => HighlightCard(0);
+    }
+
+    void HighlightCard(double opacity)
+    {
+        var duration = SystemParameters.ClientAreaAnimation ? TimeSpan.FromMilliseconds(120) : TimeSpan.Zero;
+        Highlight.BeginAnimation(OpacityProperty, new DoubleAnimation(opacity, duration));
     }
 
     public void Photo(string path)
@@ -215,6 +231,8 @@ internal partial class WatchWindow : Window
             Resources[name] = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? night : light));
         ColorFor("Page", "#F7F7F9", "#17181C");
         ColorFor("Card", "#FFFFFF", "#23252B");
+        ColorFor("CardOutline", "#F4927D", "#D77B6B");
+        ColorFor("CardTint", "#0CFA6647", "#17FF967C");
         ColorFor("Soft", "#F0F1F5", "#31343D");
         ColorFor("Edge", "#E5E6EB", "#393B43");
         ColorFor("Sub", "#626773", "#B3B6C2");
@@ -296,10 +314,11 @@ internal partial class WatchWindow : Window
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             wait.CancelAfter(TimeSpan.FromSeconds(12));
             pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            var item = await service.Preview(wait.Token) ? await pending.Task.WaitAsync(wait.Token) :
+            var online = await service.Preview(wait.Token);
+            var item = online ? await pending.Task.WaitAsync(wait.Token) :
                 new Alert("m56978893075", "maimai DX GOLD PASS ソルト", "53.96", "53.96", 1,
                     "预览", "https://static.mercdn.net/thumb/item/jpeg/m56978893075_1.jpg?1795072763");
-            await Display(item with { Kind = "预览", Title = item.Title.Replace("历史样例 · ", "") });
+            await Display(item with { Kind = online ? "预览" : "本地预览", Title = item.Title.Replace("历史样例 · ", "") });
         }
         catch (Exception) { PreviewHint.Text = "预览未送达，请稍后再试。"; }
         finally { pending = null; Preview.IsEnabled = true; }
@@ -320,6 +339,11 @@ internal partial class WatchWindow : Window
     {
         try { await Task.Delay(TimeSpan.FromMinutes(2), lifetime.Token); }
         catch (OperationCanceledException) { return; }
+        DismissCard(card);
+    }
+
+    void DismissCard(AlertCard card)
+    {
         Cards.Children.Remove(card);
         if (Cards.Children.Count == 0) Empty.Visibility = Visibility.Visible;
     }
@@ -327,10 +351,10 @@ internal partial class WatchWindow : Window
     async Task Display(Alert item)
     {
         if (item.Id is null || !Regex.IsMatch(item.Id, @"\Am[0-9]{8,14}\z") || string.IsNullOrWhiteSpace(item.Title)) return;
-        var preview = item.Kind == "预览";
+        var preview = item.Kind is "预览" or "本地预览";
         if (!preview) journal.Record(item.Id);
         var url = "https://jp.mercari.com/item/" + item.Id;
-        var card = new AlertCard(item, url) { Style = (Style)FindResource(typeof(Button)) };
+        var card = new AlertCard(item, url, DismissCard);
         Empty.Visibility = Visibility.Collapsed;
         Cards.Children.Insert(0, card);
         if (preview) _ = ClearPreview(card);
@@ -338,7 +362,7 @@ internal partial class WatchWindow : Window
         Scroll.ScrollToTop();
         Program.Enter(card, -12);
         var path = await cache.GetAsync(item.Id, item.Image, lifetime.Token);
-        if (lifetime.IsCancellationRequested) return;
+        if (lifetime.IsCancellationRequested || card.Parent != Cards) return;
         if (path != null)
         {
             try { card.Photo(path); }
@@ -346,7 +370,7 @@ internal partial class WatchWindow : Window
         }
         try
         {
-            var title = $"{item.Kind} · 每张 ¥{item.Unit} · {item.Count} 张共 ¥{item.Total}";
+            var title = $"{item.Kind} · {AlertCard.PriceSummary(item)}";
             var content = new XElement("binding", new XAttribute("template", "ToastGeneric"),
                 new XElement("text", title), new XElement("text", item.Title));
             if (path != null)
@@ -368,7 +392,7 @@ internal partial class WatchWindow : Window
             if (preview)
             {
                 var shortcut = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? "Win + N" : "Win + A";
-                PreviewHint.Text = $"已发送预览，按 {shortcut} 查看通知中心。";
+                PreviewHint.Text = $"已发送{item.Kind}，按 {shortcut} 查看通知中心。";
             }
         }
         catch (Exception) { PreviewHint.Text = "系统通知不可用，仍可在应用内查看商品。"; }

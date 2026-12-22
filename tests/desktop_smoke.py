@@ -7,6 +7,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
+from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,7 @@ class Feed:
 async def main():
     feed = Feed()
     key = secrets.token_urlsafe(32)
-    images = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "v1.3.0/evidence"
+    images = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "v1.3.1/evidence"
     images.mkdir(exist_ok=True, parents=True)
     # Simulate a confirmed address on the loopback service. No SMTP or desktop profile is used.
     with patch("server.mail_ready", side_effect=lambda user, email: email == "reader@example.org"):
@@ -37,7 +38,24 @@ async def main():
 
 
 async def exercise(feed, images, key, mode):
-    async with TestServer(app_for(feed, {"owner": key})) as server:
+    app = app_for(feed, {"owner": key})
+    if mode == "friend":
+        disconnected = False
+
+        @web.middleware
+        async def drop_once(request, handler):
+            nonlocal disconnected
+            if request.path == "/public/live" and not disconnected:
+                disconnected = True
+                ws = web.WebSocketResponse()
+                await ws.prepare(request)
+                await ws.close()
+                return ws
+            return await handler(request)
+
+        # Run before the auth middleware, which recognizes the public handler by identity.
+        app.middlewares.insert(0, drop_once)
+    async with TestServer(app) as server:
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "channel.json").write_text(json.dumps({

@@ -75,7 +75,19 @@ static class Smoke
                 await Until(() => w.CheckButton.IsEnabled && w.UpdateBanner.IsVisible, "new release");
                 if (friend)
                 {
+                    await Until(() => w.Problem.IsVisible && w.Problem.Text.Contains("中断"), "disconnect hint");
+                    Press(w.Gear);
+                    Press(w.Preview);
+                    await Until(() => w.Cards.Children.OfType<AlertCard>().Any(c => c.Kind.Text == "本地预览"),
+                        "distinguish offline preview");
+                    Press(w.Gear);
+                    Press(((AlertCard)w.Cards.Children[0]).Dismiss);
+                    Require(w.Empty.IsVisible, "empty after dismissing local preview");
+                    toasts.RemoveAll(t => t.Value.Contains("本地预览"));
                     await Until(() => toasts.Count >= 2, "anonymous push");
+                    await Until(() => w.Preview.IsEnabled, "offline preview completed");
+                    Require(toasts.All(t => !t.Value.Contains("本地预览")), "no delayed toast for dismissed sample");
+                    Require(!w.Problem.IsVisible, "automatic reconnect");
                     Press(w.Gear);
                     Require(!w.MailPanel.IsVisible && !File.Exists(profile) && !File.Exists(Path.Combine(root,"device.dat")), "no account");
                     await Snapshot("friend-update");
@@ -151,7 +163,21 @@ static class Smoke
                     !x.ToString().Contains("样例") && !x.ToString().Contains("预览")), "real labels");
                 Require(toasts.Any(x=>x.Descendants("image").Any()) && toasts.Any(x=>!x.Descendants("image").Any()), "image fallback");
                 Require(w.Cards.Children.Count == 2 && w.Cards.Children.OfType<AlertCard>().Any(c => c.Picture.Source != null), "photo");
+                var single = w.Cards.Children.OfType<AlertCard>().Single(c => c.Kind.Text == "降价");
+                var pack = w.Cards.Children.OfType<AlertCard>().Single(c => c.Kind.Text == "上新");
+                Require(single.Price.Text == "¥53.92" && !single.Unit.IsVisible, "one price for a single");
+                Require(pack.Price.Text == "¥149.40" && pack.Unit.IsVisible &&
+                    pack.Unit.Text.Contains("3 张") && pack.Unit.Text.Contains("¥49.80"), "bundle prices");
+                var headings = toasts.Select(x => x.Descendants("text").First().Value).ToList();
+                Require(headings.Contains("降价 · ¥53.92") &&
+                    headings.Any(s => s.Contains("3 张") && s.Contains("149.40") && s.Contains("49.80")), "toast prices");
                 await Snapshot("feed");
+                if (Environment.GetEnvironmentVariable("MW_SMOKE_INTERACTIVE") == "1")
+                {
+                    w.Title = "煤炉好价 · 卡片测试";
+                    await Until(() => pack.IsMouseOver && pack.Highlight.Opacity > 0.99, "hover");
+                    await Snapshot("hover");
+                }
                 w.Width = w.MinWidth;
                 Press(w.Gear);
                 Press(w.Dark);
@@ -163,6 +189,12 @@ static class Smoke
                 Require(toasts.Last().ToString().Contains("预览") && !toasts.Last().ToString().Contains("历史样例"), "sample label");
                 Press(w.Gear);
                 await Snapshot("narrow-dark");
+                Press(pack.Dismiss);
+                Require(!w.Cards.Children.Contains(pack) && w.Cards.Children.Contains(single) &&
+                    w.Cards.Children.Count == 2 && !w.Empty.IsVisible, "dismiss only the selected card");
+                Press(single.Dismiss);
+                Press(((AlertCard)w.Cards.Children[0]).Dismiss);
+                Require(w.Cards.Children.Count == 0 && w.Empty.IsVisible, "empty after last dismissal");
                 var entries = Directory.GetFiles(Path.Combine(root, "events")).SelectMany(File.ReadAllLines).ToList();
                 Require(entries.Count(s => !s.EndsWith(" -")) == 2 && entries.Any(s => s.EndsWith(" -")), "journal");
                 Console.WriteLine("Owner, cloud mail changes, card images, toast XML, labels and journal passed.");
