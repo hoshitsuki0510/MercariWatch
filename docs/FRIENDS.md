@@ -12,9 +12,15 @@
 - 安装包目前没有发行者代码签名，可将 `Get-FileHash` 的 SHA-256 与版本页的 `SHA256SUMS.txt` 对照。
 - 公共推送通道 `/public/live` 只提供实时商品、心跳和预览。任何知道公开地址的人都可使用，连接总数上限为 64。每条连接最多缓存 32 条，每 5 秒最多请求一次预览。机主设置、日报、旧版私有推送仍要求授权。
 
-## 构建和发布
+## 何时打包
 
-需要 Windows x64、.NET 10 SDK 和 PowerShell。测试环境另需 Python 3.13 及 requirements.txt。首次打包自动下载并核验 WiX。自建服务时替换示例域名，并在 `client/Releases.cs` 中将更新仓库与账号数字 ID 改为自己的公开仓库及所有者 ID。
+遵循[项目要求](../AGENTS.md)。日常提交只更新[待发布改动](UNRELEASED.md)中受影响的内容，验证使用普通构建和桌面回归。机主明确要求汇总新版本后，才执行以下步骤。工作流只接受手动触发。
+
+## 汇总和发布
+
+需要 Windows x64、.NET 10 SDK 和 PowerShell。测试环境另需 Python 3.13 及 requirements.txt。首次打包自动下载并核验 WiX。先核对已经发布和分发过的版本。客户端只提示更高版本，已分发的试用版也应能直接升级。自建服务时替换示例域名，并在 `client/Releases.cs` 中将更新仓库与账号数字 ID 改为自己的公开仓库及所有者 ID。
+
+将本次确认的条目整理到 `docs/releases/vX.Y.Z.md`，修改一次 `client/MercariWatch.csproj` 中的三段版本号。完成回归后，选择在 GitHub 工作流或本机打包。以下命令供本机使用。
 
 ```powershell
 . .\dev.ps1
@@ -22,10 +28,12 @@
 .\installer\Test-Msi.ps1
 ```
 
-在公开仓库中，打开 [Windows MSI](https://github.com/hoshitsuki0510/MercariWatch/actions/workflows/windows-msi.yml)，选择 Run workflow 和 main 分支。提供公开 HTTPS 推送地址或预先设置仓库变量 `WATCH_PUBLIC_ORIGIN`。这里会进入公开安装包，只填域名，禁止粘贴密钥。默认仅构建并测试。勾选发布后，工作流会为当前版本上传 MSI 和校验文件，核验通过后设为最新正式版。可在 `docs/releases/vX.Y.Z.md` 中编写新版本说明，已有草稿优先保留草稿内容。
+在公开仓库中，打开 [Windows MSI](https://github.com/hoshitsuki0510/MercariWatch/actions/workflows/windows-msi.yml)，选择 Run workflow 和 main 分支。提供公开 HTTPS 推送地址或预先设置仓库变量 `WATCH_PUBLIC_ORIGIN`。这里会进入公开安装包，只填域名，禁止粘贴密钥。默认仅构建并测试。勾选发布后，工作流会为当前版本上传 MSI 和校验文件，核验通过后设为最新正式版。已有草稿时先核对草稿内容，发布脚本会保留原说明。
 
 也可以在本机发布。
 
-1. 增加 `client/MercariWatch.csproj` 中的三段版本号，运行测试并打包。公共配置仅含 HTTPS 来源。机主资料始终放在安装目录和 Git 之外。
+1. 使用本次测试通过的安装包。公共配置仅含 HTTPS 来源。机主资料始终放在安装目录和 Git 之外。
 2. 将通过测试的源码同步到公开仓库 main，可先为 `vX.Y.Z` 写好正式版草稿。使用已登录的 GitHub CLI 运行 `.\installer\Publish-Release.ps1 -PublicSha $reviewedMain`，其中 `$reviewedMain` 是已审核的公开 main 提交的 40 位 SHA。添加 `-Publish` 后上传 MSI 和校验文件，核对 GitHub 附件摘要，再发布正式版。脚本不会覆盖已发布的版本。
-3. 客户端只接受版本更高、名称及地址匹配且 GitHub 提供 SHA-256 摘要的 MSI。先下载到临时文件，核对大小和摘要后才交给 Windows Installer。核对 GitHub 账号 ID 和下载来源可避免跟随仓库改名跳转。文件摘要用于检测传输损坏，发布者仍需妥善保护 GitHub 账号。
+3. 核对正式版标签、下载附件及应用内更新。确认发布成功后清理本次已发布条目，保留其余待发布改动。
+
+客户端只接受版本更高、名称及地址匹配且 GitHub 提供 SHA-256 摘要的 MSI。先下载到临时文件，核对大小和摘要后才交给 Windows Installer。核对 GitHub 账号 ID 和下载来源可避免跟随仓库改名跳转。文件摘要用于检测传输损坏，发布者仍需妥善保护 GitHub 账号。

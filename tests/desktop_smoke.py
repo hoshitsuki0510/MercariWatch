@@ -29,7 +29,7 @@ class Feed:
 async def main():
     feed = Feed()
     key = secrets.token_urlsafe(32)
-    images = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "v1.3.1/evidence"
+    images = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "dev" / "evidence"
     images.mkdir(exist_ok=True, parents=True)
     # Simulate a confirmed address on the loopback service. No SMTP or desktop profile is used.
     with patch("server.mail_ready", side_effect=lambda user, email: email == "reader@example.org"):
