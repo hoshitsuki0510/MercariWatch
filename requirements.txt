@@ -1,0 +1,3 @@
+mercapi==0.4.2
+aiohttp==3.14.5
+tzdata; sys_platform == "win32"

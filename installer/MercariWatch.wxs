@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <?ifdef TestId ?>
+    <?define AppName = "MercariWatch-Test-$(var.TestId)" ?>
+    <?define AppFolder = "MercariWatch-Test-$(var.TestId)" ?>
+    <?define Family = "$(var.TestId)" ?>
+    <?define ClientId = "$(var.TestId)" ?>
+  <?else?>
+    <?define AppName = "煤炉好价" ?>
+    <?define AppFolder = "MercariWatch" ?>
+    <?define Family = "6FCC01CD-3708-449D-BC0D-BDC409EF6D94" ?>
+    <?define ClientId = "F9362DCC-EFB5-4BCC-87F9-8CC5174F41D4" ?>
+  <?endif?>
+  <Product Id="*" Name="$(var.AppName)" Language="2052" Codepage="936"
+           Version="$(var.Version)" Manufacturer="MercariWatch" UpgradeCode="$(var.Family)">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" SummaryCodepage="936" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="已安装更高版本的$(var.AppName)。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="none" />
+    <Icon Id="Watch.ico" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Watch.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="DesktopFolder" />
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="$(var.AppFolder)">
+            <Component Id="Client" Guid="$(var.ClientId)">
+              <RegistryValue Root="HKCU" Key="Software\$(var.AppFolder)\Installer"
+                             Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes" />
+              <File Id="ClientExe" Source="$(var.Input)\MercariWatch.exe" />
+              <File Id="Channel" Source="$(var.Input)\channel.json" />
+              <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="$(var.AppName)"
+                        Target="[#ClientExe]" WorkingDirectory="INSTALLDIR" Icon="Watch.ico" />
+              <Shortcut Id="Desktop" Directory="DesktopFolder" Name="$(var.AppName)"
+                        Target="[#ClientExe]" WorkingDirectory="INSTALLDIR" Icon="Watch.ico" />
+              <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLDIR" On="uninstall" />
+              <RemoveFolder Id="RemoveEmptyProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Client" />
+    </Feature>
+    <CustomAction Id="LaunchClient" FileKey="ClientExe" ExeCommand="" Return="asyncNoWait"
+                  Execute="immediate" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchClient" After="InstallFinalize">
+        NOT Installed AND NOT REMOVE AND UILevel &gt; 2
+      </Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>
