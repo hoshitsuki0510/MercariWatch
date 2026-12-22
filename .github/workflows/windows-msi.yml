@@ -1,0 +1,70 @@
+name: Windows MSI
+
+on:
+  workflow_dispatch:
+    inputs:
+      public_origin:
+        description: "Public HTTPS origin for anonymous clients (leave blank to use WATCH_PUBLIC_ORIGIN)"
+        required: false
+        type: string
+      publish:
+        description: "Publish this main commit as the latest stable release"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'hoshitsuki0510/MercariWatch' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build the Windows client and test installer upgrades
+        shell: pwsh
+        env:
+          PUBLIC_ORIGIN: ${{ inputs.public_origin || vars.WATCH_PUBLIC_ORIGIN }}
+        run: |
+          if (!$env:PUBLIC_ORIGIN) { throw 'Supply a public HTTPS origin.' }
+          ./installer/Package.ps1 -PublicOrigin $env:PUBLIC_ORIGIN
+          ./installer/Test-Msi.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MercariWatch-Windows-x64
+          path: dist/v*/MercariWatch-*-x64.msi
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: MercariWatch-Windows-x64
+          path: dist
+      - name: Verify MSI, publish and check the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./installer/Publish-Release.ps1 -PublicSha $env:GITHUB_SHA -Publish
