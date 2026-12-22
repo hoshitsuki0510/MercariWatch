@@ -96,7 +96,11 @@ def restart():
 
 
 def configure(env, backup, db, values, authenticate=verify_sender, reload_service=restart):
+    if not isinstance(values, list) or len(values) != 5:
+        return "FORMAT-ERROR"
     sender, password, pin, cutoff, sent = values
+    if not (isinstance(pin, str) and type(cutoff) is int and type(sent) is int):
+        return "FORMAT-ERROR"
     host = smtp_host(sender)
     pattern = r"[a-zA-Z0-9]{16}" if host == "smtp.gmail.com" else r"[a-zA-Z0-9_-]{8,64}"
     if not (host and isinstance(password, str) and re.fullmatch(pattern, password)

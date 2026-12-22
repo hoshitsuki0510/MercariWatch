@@ -92,7 +92,7 @@ def setup(vm, group, name, dry=False):
     status = execute(vm, group, name, lines, ["WATCH-MAIL-OK", "WATCH-MAIL-LOGIN-FAILED",
                      "WATCH-MAIL-AUTH-REFUSED", "WATCH-MAIL-AUTH-TEMPORARY", "WATCH-MAIL-NETWORK-ERROR",
                      "WATCH-MAIL-SMTP-RESPONSE", "WATCH-MAIL-TLS-ERROR",
-                     "WATCH-MAIL-BINDING-FAILED", "WATCH-MAIL-ROLLBACK", "WATCH-MAIL-ERROR"])
+                     "WATCH-MAIL-BINDING-FAILED", "WATCH-MAIL-FORMAT-ERROR", "WATCH-MAIL-ROLLBACK", "WATCH-MAIL-ERROR"])
     print(status, flush=True)
     return 0 if status == "WATCH-MAIL-OK" else 1
 

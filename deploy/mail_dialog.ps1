@@ -75,10 +75,18 @@ $dialog.FindName('Accept').Add_Click({
 })
 $dialog.Add_ContentRendered({$dialog.Activate() | Out-Null})
 if ($dialog.ShowDialog() -eq $true) {
-    $values = $template | ConvertFrom-Json
-    $values[0] = $address.Text.Trim().ToLowerInvariant()
-    $values[1] = $field.Password -replace '\s',''
-    $plain = [Text.Encoding]::ASCII.GetBytes((ConvertTo-Json -InputObject $values -Compress))
+    # Windows PowerShell 5.1 can wrap a pipeline array as {value, Count}.
+    $record = $template | ConvertFrom-Json
+    $values = @(
+        $address.Text.Trim().ToLowerInvariant()
+        ($field.Password -replace '\s','')
+        [string]$record[2]
+        [long]$record[3]
+        [long]$record[4]
+    )
+    $json = ConvertTo-Json -InputObject $values -Compress
+    if (!$json.StartsWith('[') -or $values.Length -ne 5) { throw 'Mail format' }
+    $plain = [Text.Encoding]::ASCII.GetBytes($json)
     $sealed = $rsa.Encrypt($plain, [Security.Cryptography.RSAEncryptionPadding]::OaepSHA256)
     [Array]::Clear($plain, 0, $plain.Length)
     [Console]::Out.Write([Convert]::ToBase64String($sealed))

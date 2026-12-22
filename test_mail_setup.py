@@ -34,6 +34,12 @@ class MailSetup(unittest.TestCase):
     def configure(self):
         return configure(self.env, self.backups, self.db, self.values, self.auth, self.restart)
 
+    def test_reject_wrapped_powershell_payload_before_login(self):
+        self.values = {"value": self.values, "Count": 5}
+        self.assertEqual(self.configure(), "FORMAT-ERROR")
+        self.auth.assert_not_called()
+        self.assertEqual(self.env.read_bytes(), self.original)
+
     def test_persist_only_confirmed_receipt_and_preserve_configuration(self):
         self.assertEqual(self.configure(), "OK")
         self.assertEqual(self.configure(), "OK")
