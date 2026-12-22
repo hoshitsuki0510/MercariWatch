@@ -1,15 +1,13 @@
-"""Friend onboarding with a temporary SQLite database and no external services."""
+"""Legacy subscription compatibility with a temporary SQLite database."""
 import concurrent.futures
-import json
 from pathlib import Path
 import secrets
 import sqlite3
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
-from zipfile import ZipFile
 
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
@@ -27,6 +25,13 @@ def auth(key):
     return {"Authorization": "Bearer " + key}
 
 
+def seed_legacy(db, name, invite):
+    with db:
+        db.execute("""INSERT INTO subscriptions(name,user,invitation,expires)
+                      VALUES(?,?,?,?)""",
+                   (name, "friend:" + name, invites.digest(invite), int(time.time()) + 3600))
+
+
 class Subscriptions(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -40,7 +45,7 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
         self.invite = token()
-        invites.register(self.db, "first", invites.digest(self.invite))
+        seed_legacy(self.db, "first", self.invite)
 
     async def claim(self, status=200, **payload):
         response = await self.client.post("/activate", json=payload)
@@ -66,7 +71,7 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
         await self.claim(401, invite=self.invite)
         await self.claim(401, invite=self.invite, device=token())
         invite = token()
-        invites.register(self.db, "second", invites.digest(invite))
+        seed_legacy(self.db, "second", invite)
         second = await self.claim(invite=invite, device=token())
         self.assertEqual(await self.email(first), "")
         self.assertEqual(await self.email(first, "first@example.org"), "first@example.org")
@@ -100,7 +105,7 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(secret not in "\n".join(reopened.iterdump())
                             for secret in (self.invite, payload["device"], key)))
         pending = token()
-        invites.register(reopened, "pending", invites.digest(pending))
+        seed_legacy(reopened, "pending", pending)
         with reopened:
             reopened.execute("UPDATE subscriptions SET expires=0")
         await self.claim(401, **payload)
@@ -134,39 +139,8 @@ class Subscriptions(unittest.IsolatedAsyncioTestCase):
             results = list(pool.map(attempt, [token(), token()]))
         self.assertEqual(sum(bool(value) for value in results), 1)
 
-    async def test_package_allowlist_registration_and_rollback(self):
-        folder = self.path.parent
-        exe = folder / "MercariWatch.exe"
-        exe.write_bytes(b"test app")
-        (folder / "connection.dat").write_bytes(b"never include")
-        args = (exe, folder, "https://example.org/", "sample", "server", None)
-        with patch("invites.subprocess.run") as ssh:
-            with self.assertRaises(ValueError):
-                invites.package(folder / "connection.dat", *args[1:])
-            with self.assertRaises(ValueError):
-                invites.package(exe, folder, "http://example.org", *args[3:])
-            ssh.assert_not_called()
-            path = invites.package(*args)
-            request = json.loads(ssh.call_args.kwargs["input"])
-            with ZipFile(path) as archive:
-                self.assertCountEqual(archive.namelist(), ["MercariWatch.exe", "subscription.json"])
-                data = json.loads(archive.read("subscription.json"))
-            self.assertEqual(data["address"], "https://example.org")
-            self.assertNotIn(data["invite"], str(ssh.call_args))
-            invites.administer(self.path, request)
-            await self.claim(invite=data["invite"], device=token())
-            with self.assertRaises(FileExistsError):
-                invites.package(*args)
-            ssh.assert_called_once()
-            path.unlink()
-            ssh.side_effect = OSError("offline")
-            with self.assertRaises(OSError):
-                invites.package(*args)
-            self.assertFalse(path.exists())
-        admin = []
-        archive_path = invites.package(*args[:3], "via-vm", None, None, register=admin.append)
-        self.assertEqual(len(admin), 1)
-        invites.administer(self.path, admin[0])
-        with ZipFile(archive_path) as archive:
-            invitation = json.loads(archive.read("subscription.json"))["invite"]
-        await self.claim(invite=invitation, device=token())
+    async def test_legacy_administration_cannot_issue_new_invitations(self):
+        with self.assertRaises(ValueError):
+            invites.administer(self.path, {"action": "issue", "name": "new", "digest": "00" * 32})
+        self.assertIsNone(self.db.execute("SELECT 1 FROM subscriptions WHERE name='new'").fetchone())
+        await self.claim(invite=self.invite)

@@ -182,30 +182,20 @@ def manage(args):
                 print(execute(vm, group, name, lines, ["WATCH-UPDATE-installed", "WATCH-UPDATE-already-current"]))
                 return
 
-            def register(request):
-                data = json.dumps(request)
-                commands = ["set -eu", "cd /opt/mercari-watch",
-                            "runuser -u mercari-watch -- .venv/bin/python invites.py administer <<'JSON'",
-                            data, "JSON", "echo WATCH-REGISTERED"]
-                execute(vm, group, name, commands, ["WATCH-REGISTERED"])
-
-            if not invites.NAME.fullmatch(args.alias):
-                raise ValueError("Invalid alias")
-            if args.action == "issue":
-                origin = (ROOT.parent / "PRIVATE/connection.txt").read_text("utf-8-sig").splitlines()[1].strip()
-                path = invites.package(ROOT/"dist/v1.2.1/MercariWatch.exe", ROOT/"dist/friends", origin,
-                                       args.alias, None, None, register=register)
-                print("Private archive ready:", path.name)
-            else:
-                register({"name": args.alias, "action": "revoke"})
-                print("Subscription revoked")
+            if args.action != "revoke" or not invites.NAME.fullmatch(args.alias):
+                raise ValueError("Invalid legacy subscription")
+            data = json.dumps({"name": args.alias, "action": "revoke"})
+            commands = ["set -eu", "cd /opt/mercari-watch",
+                        "runuser -u mercari-watch -- .venv/bin/python invites.py administer <<'JSON'",
+                        data, "JSON", "echo WATCH-REVOKED"]
+            execute(vm, group, name, commands, ["WATCH-REVOKED"])
+            print("Subscription revoked")
 
 
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ["issue", "revoke"]:
-        commands.add_parser(action).add_argument("alias")
+    commands.add_parser("revoke", help="revoke a legacy subscription").add_argument("alias")
     for action in ["check", "update", "validate", "diagnose", "disable-shutdown"]:
         commands.add_parser(action)
     args = parser.parse_args()
