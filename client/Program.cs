@@ -104,6 +104,7 @@ internal partial class WatchWindow : Window
     {
         this.captureToast = captureToast;
         InitializeComponent();
+        dismissFile = Path.Combine(folder, "dismissed-version.txt");
         updates = releases ?? new Releases();
         launchInstaller = install ?? Releases.Install;
         VersionText.Text = "当前版本 " + Releases.Current;
@@ -140,7 +141,7 @@ internal partial class WatchWindow : Window
         tray.ContextMenuStrip.Items.Add(new Forms.ToolStripSeparator());
         tray.ContextMenuStrip.Items.Add("退出", null, (_, _) => { closing = true; Close(); });
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Restore(); };
-        cleanup.Tick += (_, _) => { _ = Task.Run(cache.Trim); _ = CheckRelease(); };
+        cleanup.Tick += (_, _) => _ = Task.Run(cache.Trim);
         cleanup.Start();
         bool started = false;
         ContentRendered += (_, _) =>
@@ -149,7 +150,7 @@ internal partial class WatchWindow : Window
             started = true;
             _ = Task.Run(cache.Trim);
             _ = service.Run(lifetime.Token);
-            _ = CheckRelease();
+            StartReleaseChecks();
             Program.Enter(Empty, 8);
         };
         PreviewKeyDown += (_, e) =>
@@ -162,6 +163,7 @@ internal partial class WatchWindow : Window
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= SystemChanged;
             cleanup.Stop();
+            releaseTimer.Stop();
             lifetime.Cancel();
             tray.Visible = false;
             tray.ContextMenuStrip.Dispose();

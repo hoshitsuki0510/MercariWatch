@@ -59,9 +59,11 @@ try {
     Assert-Sample '1.3.0'
     for ($i = 0; $i -lt 50 -and !(Test-Path $marker); $i++) { Start-Sleep -Milliseconds 100 }
     if ((Get-Content $marker -Raw) -ne '1.3.0') { throw 'The client did not launch after installation.' }
-    Invoke-SampleMsi $current 'upgrade'
+    Invoke-SampleMsi $current 'upgrade' '/i' '/passive'
     $installed = $current
     Assert-Sample '1.3.1'
+    for ($i = 0; $i -lt 50 -and (Get-Content $marker -Raw) -ne '1.3.1'; $i++) { Start-Sleep -Milliseconds 100 }
+    if ((Get-Content $marker -Raw) -ne '1.3.1') { throw 'The new client did not launch after upgrade.' }
     Invoke-SampleMsi $previous 'downgrade' '/i' '/qn' 1603
     Assert-Sample '1.3.1'
 } finally {

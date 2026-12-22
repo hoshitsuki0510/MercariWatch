@@ -85,11 +85,20 @@
     TextWrapping="Wrap" Foreground="{DynamicResource Accent}" FontSize="13"/>
   <Border x:Name="UpdateBanner" Grid.Row="2" Visibility="Collapsed" Background="{DynamicResource Wash}"
           CornerRadius="14" Padding="14,11" Margin="18,0,18,12">
-   <DockPanel>
-    <Button x:Name="UpdateNow" DockPanel.Dock="Right" Click="DoUpdate" Content="去更新"
-        Margin="10,0,0,0" Foreground="White" Background="#CF3926" VerticalAlignment="Center"/>
-    <TextBlock x:Name="UpdateText" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center"/>
-   </DockPanel>
+   <StackPanel>
+    <DockPanel>
+     <Button x:Name="UpdateNow" DockPanel.Dock="Right" Click="DoUpdate" Content="去更新"
+         Margin="8,0,0,0" Foreground="White" Background="#CF3926" VerticalAlignment="Center"/>
+     <StackPanel VerticalAlignment="Center">
+      <TextBlock x:Name="UpdateText" TextWrapping="Wrap" FontWeight="SemiBold" FontSize="15" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="UpdateDetail" Style="{StaticResource Hint}" Margin="0,3,0,0"/>
+     </StackPanel>
+    </DockPanel>
+    <StackPanel Orientation="Horizontal" Margin="-6,5,0,-5">
+     <Button x:Name="ReleaseNotes" Content="更新说明" Click="ShowNotes" Background="Transparent" Padding="6,5"/>
+     <Button x:Name="Later" Content="稍后" Click="DismissUpdate" Background="Transparent" Padding="10,5"/>
+    </StackPanel>
+   </StackPanel>
   </Border>
   <Grid Grid.Row="3" x:Name="Feed">
    <StackPanel x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,54">

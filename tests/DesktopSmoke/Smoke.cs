@@ -36,6 +36,19 @@ static class Smoke
         if (!friend)
             File.WriteAllBytes(profile, ProtectedData.Protect(File.ReadAllBytes(Path.Combine(root, "test-profile")), null,
                 DataProtectionScope.CurrentUser));
+        if (Environment.GetEnvironmentVariable("MW_SMOKE_LIVE_IMAGE") != "1")
+        {
+            // Exercise decoding, the card and the toast even when the listing expires.
+            var url = "https://static.mercdn.net/thumb/item/jpeg/m56978893075_1.jpg?1795072763";
+            var digest = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url));
+            var cached = Path.Combine(root, $"m56978893075-{Convert.ToHexString(digest.AsSpan(0, 8))}.jpg");
+            var logo = new IconBitmapDecoder(new Uri("pack://application:,,,/MercariWatch;component/Watch.ico"),
+                BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var jpeg = new JpegBitmapEncoder();
+            jpeg.Frames.Add(logo.Frames.MaxBy(frame => frame.PixelWidth)!);
+            using var image = File.Create(cached);
+            jpeg.Save(image);
+        }
         var github = new GitHub();
         var updater = new Releases(github, Path.Combine(root, "downloads"));
         string? launched = null;
@@ -66,6 +79,32 @@ static class Smoke
                     Press(w.Gear);
                     Require(!w.MailPanel.IsVisible && !File.Exists(profile) && !File.Exists(Path.Combine(root,"device.dat")), "no account");
                     await Snapshot("friend-update");
+                    Require(Releases.Notes(new Version(254,0,1)) == "https://github.com/hoshitsuki0510/MercariWatch/releases/tag/v254.0.1", "release page");
+                    Press(w.Later);
+                    var skip = Path.Combine(root, "dismissed-version.txt");
+                    Require(!w.UpdateBanner.IsVisible && File.ReadAllText(skip) == "254.0.1", "dismiss release");
+                    async Task Check(string mode)
+                    {
+                        github.Mode = mode;
+                        Press(w.CheckButton);
+                        await Until(() => w.CheckButton.IsEnabled, mode);
+                    }
+                    foreach (var mode in new[] { "uploading", "missing" })
+                    {
+                        await Check(mode);
+                        Require(!w.UpdateBanner.IsVisible && w.UpdateHint.Text.Contains("尚未就绪"), "asset pending");
+                    }
+                    foreach (var mode in new[] { "bad-url", "bad-owner", "no-digest", "offline" })
+                    {
+                        await Check(mode);
+                        Require(!w.UpdateBanner.IsVisible && w.UpdateHint.Text.Contains("重试"), "bad metadata");
+                    }
+                    await Check("preview");
+                    Require(!w.UpdateBanner.IsVisible && File.Exists(skip), "prerelease");
+                    await Check("ok");
+                    Require(w.UpdateBanner.IsVisible && !File.Exists(skip), "manual check after dismiss");
+                    w.Width = w.MinWidth;
+                    await Snapshot("narrow-update");
                     Press(w.Preview);
                     await Until(() => toasts.Count == 3, "public preview");
                     foreach (var failure in new[]{ "corrupt", "redirect", "truncated" })
@@ -147,14 +186,16 @@ static class Smoke
             string name = $"MercariWatch-{version}-x64.msi";
             string url = $"https://github.com/{repo}/releases/download/v{version}/{name}";
             var reply = new HttpResponseMessage(HttpStatusCode.OK);
+            if (Mode == "offline") throw new HttpRequestException();
             if (uri.AbsoluteUri == $"https://api.github.com/repos/{repo}/releases/latest")
                 reply.Content = new StringContent(JsonSerializer.Serialize(new {
-                    tag_name = "v" + version, draft = false, prerelease = false,
-                    assets = new[] { new { name, size = Data.Length, browser_download_url = url,
-                        digest = "sha256:" + Convert.ToHexString(SHA256.HashData(Data)) } }
+                    tag_name = "v" + version, draft = false, prerelease = Mode == "preview",
+                    assets = new[] { new { name = Mode == "missing" ? "source.zip" : name, size = Data.Length, state = Mode == "uploading" ? "starter" : "uploaded",
+                        browser_download_url = Mode == "bad-url" ? "https://example.org/a.msi" : url,
+                        digest = Mode == "no-digest" ? null : "sha256:" + Convert.ToHexString(SHA256.HashData(Data)) } }
                 }));
             else if (uri.AbsoluteUri == $"https://api.github.com/repos/{repo}")
-                reply.Content = new StringContent(JsonSerializer.Serialize(new { full_name = repo, owner = new { id = 244262344 } }));
+                reply.Content = new StringContent(JsonSerializer.Serialize(new { full_name = repo, owner = new { id = Mode == "bad-owner" ? 1 : 244262344 } }));
             else if (uri.AbsoluteUri == url)
             {
                 reply.StatusCode = HttpStatusCode.Redirect;
