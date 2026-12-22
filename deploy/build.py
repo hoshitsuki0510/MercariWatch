@@ -76,7 +76,7 @@ def template():
         "properties": {
             "targetResourceId": vm_id,
             "taskType": "ComputeVmShutdownTask",
-            "status": "Enabled",
+            "status": "Disabled",
             "timeZoneId": "UTC",
             "dailyRecurrence": {"time": "[parameters('shutdownUtc')]"},
             "notificationSettings": {"status": "Disabled", "timeInMinutes": 30},
@@ -85,7 +85,7 @@ def template():
     return {"$schema":"https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
             "contentVersion":"1.0.0.0","parameters":{
                 "shutdownUtc": {"type": "string", "defaultValue": "[utcNow('HHmm')]",
-                                "metadata": {"description": "每日自动关机时间（UTC，HHmm），默认在部署后约 24 小时首次执行"}},
+                                "metadata": {"description": "备用每日关机时间（UTC，HHmm）。自动关机默认关闭。"}},
                 "sshPublicKey":{"type":"string","minLength":50,"metadata":{"description":"SSH 公钥"}},
                 "adminCidr":{"type":"string","metadata":{"description":"仅允许管理员公网 IPv4/32 访问 SSH"}}},
             "variables":{"label":domain,"fqdn":fqdn,"setup":payload()},
