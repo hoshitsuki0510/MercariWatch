@@ -1,4 +1,4 @@
-"""Install the owner's Gmail sender on the existing service. Uses Azure VM Run Command."""
+"""Install the owner's SMTP sender on the existing service. Uses Azure VM Run Command."""
 import base64
 from contextlib import closing
 import json
@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from deploy.azure_update import login, execute, response_lines
+from deploy.install_mail import smtp_host
 
 PRIVATE = ROOT.parent / "PRIVATE"
 CHINA = timezone(timedelta(hours=8))
@@ -53,7 +54,7 @@ def prepare(vm, group, name):
 
 
 def dialog_command(key, sender, record):
-    if not re.fullmatch(r"[\w.+-]{1,64}@gmail\.com", sender, re.ASCII):
+    if not smtp_host(sender):
         raise ValueError("Sender")
     numbers = key.public_numbers()
     prefix = []

@@ -54,6 +54,23 @@ class MailSetup(unittest.TestCase):
         self.assertIsNone(self.db.execute("SELECT 1 FROM reports").fetchone())
         self.restart.assert_not_called()
 
+    def test_sender_domain_selects_tls_host_and_preserves_receipt(self):
+        for domain in ("qq.com", "163.com", "gmail.com"):
+            self.values[0] = "sender@" + domain
+            self.assertEqual(self.configure(), "OK")
+            env = self.env.read_text()
+            self.assertIn("SMTP_HOST=smtp." + domain + "\n", env)
+            self.assertIn("SMTP_PORT=465\n", env)
+            self.assertIn("SMTP_FROM=sender@" + domain + "\n", env)
+            self.assertEqual(self.db.execute("SELECT count(*) FROM reports").fetchone()[0], 1)
+
+    def test_reject_untrusted_providers_before_auth(self):
+        for email in ("a@qq.com.invalid", "a@gmail.com\nSMTP_BCC=bad", "a@163.com:465"):
+            self.values[0] = email
+            self.assertEqual(self.configure(), "ERROR")
+        self.auth.assert_not_called()
+        self.assertEqual(self.env.read_bytes(), self.original)
+
     def test_revert_credentials_if_service_fails(self):
         self.restart.side_effect = [RuntimeError(), None]
         self.assertEqual(self.configure(), "ROLLBACK")

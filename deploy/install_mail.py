@@ -31,8 +31,17 @@ def unseal(path, sealed):
         Path(path).unlink(missing_ok=True)
 
 
-def verify_gmail(sender, secret):
-    smtp = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20, context=ssl.create_default_context())
+def smtp_host(sender):
+    if isinstance(sender, str) and re.fullmatch(r"[\w.+-]{1,64}@(gmail|qq|163)\.com", sender, re.ASCII):
+        return "smtp." + sender.split("@")[1]
+    return None
+
+
+def verify_sender(sender, secret):
+    host = smtp_host(sender)
+    if not host:
+        raise ValueError("Unsupported sender")
+    smtp = smtplib.SMTP_SSL(host, 465, timeout=20, context=ssl.create_default_context())
     try:
         smtp.login(sender, secret)
     finally:
@@ -86,10 +95,11 @@ def restart():
     raise RuntimeError("Health check")
 
 
-def configure(env, backup, db, values, authenticate=verify_gmail, reload_service=restart):
+def configure(env, backup, db, values, authenticate=verify_sender, reload_service=restart):
     sender, password, pin, cutoff, sent = values
-    if not (re.fullmatch(r"[\w.+-]{1,64}@gmail\.com", sender, re.ASCII)
-            and re.fullmatch(r"[a-zA-Z0-9]{16}", password)
+    host = smtp_host(sender)
+    pattern = r"[a-zA-Z0-9]{16}" if host == "smtp.gmail.com" else r"[a-zA-Z0-9_-]{8,64}"
+    if not (host and isinstance(password, str) and re.fullmatch(pattern, password)
             and re.fullmatch(r"[0-9a-f]{64}", pin)):
         return "ERROR"
     if not env.is_file() or env.is_symlink():
@@ -113,7 +123,7 @@ def configure(env, backup, db, values, authenticate=verify_gmail, reload_service
         return "LOGIN-FAILED"
     if not binding(db, pin, cutoff, sent):
         return "BINDING-FAILED"
-    settings = dict(SMTP_HOST="smtp.gmail.com", SMTP_PORT="465", SMTP_FROM=sender, SMTP_USER=sender,
+    settings = dict(SMTP_HOST=host, SMTP_PORT="465", SMTP_FROM=sender, SMTP_USER=sender,
                     SMTP_PASSWORD=password, REPORT_RECIPIENT_SHA256=pin)
     keep = [line for line in old.splitlines() if line.partition(b"=")[0].strip().decode() not in settings]
     new = b"\n".join(keep) + b"\n" + "".join(f"{k}={v}\n" for k, v in settings.items()).encode()
