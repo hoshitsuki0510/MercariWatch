@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
-MODULES = ("invites.py", "server.py", "store.py", "monitor.py")
+MODULES = ("invites.py", "rules.py", "server.py", "store.py", "monitor.py")
 
 
 def fingerprint(data):

@@ -42,7 +42,7 @@ class LiveFeed(unittest.IsolatedAsyncioTestCase):
                 alert = await ws.receive_json(timeout=2)
                 self.assertEqual((alert["kind"], alert["id"], alert["image"], alert["url"]),
                                  ("上新", fresh.id, fresh.image, fresh.url))
-                self.assertEqual((alert["count"], alert["unit"], alert["total"]), (2, "60.00", "120.00"))
+                self.assertEqual((alert["yen"], alert["total"]), (3000, "120.00"))
                 await watch.scan()  # Repeated search results should not enqueue another alert.
 
                 # The tracked listing is no longer on the first search page.
@@ -52,7 +52,7 @@ class LiveFeed(unittest.IsolatedAsyncioTestCase):
                         db.execute("UPDATE products SET checked=0 WHERE id=?", (tracked.id,))
                     await watch.recheck()
                     alert = await ws.receive_json(timeout=2)
-                    self.assertEqual((alert["kind"], alert["id"], alert["unit"]),
+                    self.assertEqual((alert["kind"], alert["id"], alert["total"]),
                                      ("降价", tracked.id, expected))
 
             market.search.return_value = [replace(tracked, yen=1300)]
@@ -63,7 +63,7 @@ class LiveFeed(unittest.IsolatedAsyncioTestCase):
                 details[tracked.id] = market.search.return_value[0]
                 await watch.scan()
                 alert = await ws.receive_json(timeout=2)
-                self.assertEqual((alert["kind"], alert["unit"]), ("降价", "48.00"))
+                self.assertEqual((alert["kind"], alert["total"]), ("降价", "48.00"))
 
         events = db.execute("SELECT id, kind, yen FROM events ORDER BY seq")
         self.assertEqual([tuple(row) for row in events], [(fresh.id, "上新", 3000)] + [

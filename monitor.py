@@ -10,10 +10,10 @@ from datetime import datetime
 from email.message import EmailMessage
 from email.headerregistry import Address
 
-from rules import candidate, quote
+from rules import candidate, classify, quote
 from source import exchange
 from store import (CHINA, day_window, lookup, partial_window, put, read, record,
-                   report_body, report_ids, unpack)
+                   report_body, report_ids, resume_tracking, unpack)
 
 
 class DeliveryUncertain(Exception):
@@ -65,6 +65,7 @@ class Monitor:
         self.failures = 0
         self.new_events = 0
         self.refresh_after = 0
+        resume_tracking(db, config, int(time.time()))
         if not read(db, "started"):
             with db:
                 put(db, "started", int(time.time()))
@@ -84,7 +85,7 @@ class Monitor:
         event = record(self.db, item, int(time.time()), self.rate, self.config, **kwargs)
         if event:
             self.new_events += 1
-            logging.info("%s %s ¥%s/张 %s", event["kind"], event["title"], event["unit"], event["url"])
+            logging.info("%s %s 总价 ¥%s %s", event["kind"], event["title"], event["total"], event["url"])
             for queue in tuple(self.clients):
                 if not queue.full():
                     queue.put_nowait(event)
@@ -116,7 +117,7 @@ class Monitor:
                 continue
             # Fetch full details for new listings. During initial seeding, spread
             # ambiguous listing checks over later ticks to keep the feed responsive.
-            need_detail = not first or quote(item, self.rate, self.config)
+            need_detail = not first or classify(item, self.config) is not None
             pending = not need_detail
             if need_detail:
                 try:
@@ -149,7 +150,7 @@ class Monitor:
         rows = self.db.execute("""
             SELECT id FROM products WHERE available=1 AND first_at>=?
             AND ((track=1 AND checked<=?) OR (track IN (2,3) AND checked<=?))
-            ORDER BY track, checked LIMIT ?
+            ORDER BY checked LIMIT ?
         """, (now - self.options["recheck_days"] * 86400,
               now - self.options["recheck_seconds"], now - 25, self.options["recheck_batch"])).fetchall()
         for row in rows:
@@ -188,7 +189,7 @@ class Monitor:
                 try:
                     item = await self.market.detail(key)
                     result = quote(item, self.rate, self.config)
-                    if result and result["ok"]:
+                    if result:
                         result["title"] = " ".join(result["title"].split())[:200]
                         valid.append(result)
                     break

@@ -21,7 +21,7 @@ PUBLIC_LIMIT = 64
 PUBLIC_QUEUE = 32
 PREVIEW_INTERVAL = 5
 FEED_INTERVAL = 25
-PRODUCT_FIELDS = ("id", "kind", "title", "unit", "total", "count", "image", "url")
+PRODUCT_FIELDS = ("id", "kind", "title", "yen", "total", "image", "url")
 
 
 def public_product(event):
@@ -156,7 +156,7 @@ def app_for(watch, users):
                     queue.put_nowait({
                         "id": "m56978893075", "kind": "联机测试",
                         "title": "历史样例 · maimai DX GOLD PASS ソルト",
-                        "unit": "53.96", "total": "53.96", "count": 1,
+                        "yen": 1300, "total": "53.96",
                         "image": "https://static.mercdn.net/thumb/item/jpeg/m56978893075_1.jpg?1795072763",
                     })
         finally:

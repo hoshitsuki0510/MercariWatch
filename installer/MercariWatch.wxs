@@ -48,7 +48,12 @@
     </Feature>
     <CustomAction Id="LaunchClient" FileKey="ClientExe" ExeCommand="" Return="asyncNoWait"
                   Execute="immediate" Impersonate="yes" />
+    <CustomAction Id="RemoveStartup" FileKey="ClientExe" ExeCommand="--remove-startup" Return="ignore"
+                  Execute="deferred" Impersonate="yes" />
     <InstallExecuteSequence>
+      <Custom Action="RemoveStartup" Before="RemoveFiles">
+        REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE
+      </Custom>
       <Custom Action="LaunchClient" After="InstallFinalize">
         NOT Installed AND NOT REMOVE AND UILevel &gt; 2
       </Custom>

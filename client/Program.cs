@@ -13,12 +13,19 @@ using Button = System.Windows.Controls.Button;
 internal static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        var startup = new StartupRegistration(Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "MercariWatch.exe"));
+        if (args is ["--remove-startup"])
+        {
+            startup.Set(false);
+            return;
+        }
+        bool background = args is [StartupRegistration.TrayArgument];
         using var single = new Mutex(true, @"Local\MercariWatch.Desktop", out var first);
         if (!first)
         {
-            if (EventWaitHandle.TryOpenExisting(@"Local\MercariWatch.Show", out var signal))
+            if (!background && EventWaitHandle.TryOpenExisting(@"Local\MercariWatch.Show", out var signal))
                 using (signal) signal.Set();
             return;
         }
@@ -27,10 +34,11 @@ internal static class Program
         var app = new Application();
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MercariWatch");
         Directory.CreateDirectory(folder);
-        var window = new WatchWindow(folder, AppContext.BaseDirectory);
+        var window = new WatchWindow(folder, AppContext.BaseDirectory, startup);
         var registration = ThreadPool.RegisterWaitForSingleObject(wake,
             (_, _) => app.Dispatcher.InvokeAsync(window.Restore), null, Timeout.Infinite, false);
-        app.Run(window);
+        app.Startup += (_, _) => window.Start(background);
+        app.Run();
         registration.Unregister(null);
     }
 
@@ -55,9 +63,6 @@ internal static class Program
 
 internal partial class AlertCard : System.Windows.Controls.Grid
 {
-    public static string PriceSummary(Alert item) => item.Count > 1
-        ? $"{item.Count} 张共 ¥{item.Total} · 每张 ¥{item.Unit}" : $"¥{item.Total}";
-
     public AlertCard(Alert item, string url, Action<AlertCard> dismiss)
     {
         InitializeComponent();
@@ -65,13 +70,8 @@ internal partial class AlertCard : System.Windows.Controls.Grid
         Product.Text = item.Title;
         Stamp.Text = DateTime.Now.ToString("HH:mm");
         Price.Text = $"¥{item.Total}";
-        if (item.Count > 1)
-        {
-            Unit.Text = $"{item.Count} 张 · 每张 ¥{item.Unit}";
-            Unit.Visibility = Visibility.Visible;
-        }
         OpenProduct.ToolTip = item.Title + "\n打开商品详情";
-        System.Windows.Automation.AutomationProperties.SetName(OpenProduct, $"{item.Kind} {item.Title} {PriceSummary(item)}");
+        System.Windows.Automation.AutomationProperties.SetName(OpenProduct, $"{item.Kind} {item.Title} {Price.Text}");
         OpenProduct.Click += (_, _) => Program.Open(url);
         Dismiss.Click += (_, _) => dismiss(this);
         MouseEnter += (_, _) => HighlightCard(1);
@@ -106,18 +106,21 @@ internal partial class WatchWindow : Window
     readonly ThumbnailCache cache;
     readonly DigestJournal journal;
     readonly Subscription service;
+    readonly StartupRegistration startup;
     readonly string themePath;
     readonly Forms.NotifyIcon tray;
     readonly System.Windows.Threading.DispatcherTimer cleanup = new() { Interval = TimeSpan.FromHours(6) };
     string mode = "Auto";
     string? saved;
-    bool closing, saving, available, cloudMail;
+    bool closing, saving, available, cloudMail, loadingStartup;
     TaskCompletionSource<Alert>? pending;
 
     readonly Action<XElement>? captureToast;
 
-    public WatchWindow(string folder, string package, Action<XElement>? captureToast = null, Releases? releases = null, Action<string>? install = null)
+    public WatchWindow(string folder, string package, StartupRegistration startup, Action<XElement>? captureToast = null,
+                       Releases? releases = null, Action<string>? install = null)
     {
+        this.startup = startup;
         this.captureToast = captureToast;
         InitializeComponent();
         dismissFile = Path.Combine(folder, "dismissed-version.txt");
@@ -159,16 +162,6 @@ internal partial class WatchWindow : Window
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Restore(); };
         cleanup.Tick += (_, _) => _ = Task.Run(cache.Trim);
         cleanup.Start();
-        bool started = false;
-        ContentRendered += (_, _) =>
-        {
-            if (started) return;
-            started = true;
-            _ = Task.Run(cache.Trim);
-            _ = service.Run(lifetime.Token);
-            StartReleaseChecks();
-            Program.Enter(Empty, 8);
-        };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Escape && Settings.IsVisible) Page(false);
@@ -188,6 +181,19 @@ internal partial class WatchWindow : Window
         };
     }
 
+    // Start on the WPF dispatcher even when Windows signs in directly to the tray.
+    public void Start(bool background)
+    {
+        _ = Task.Run(cache.Trim);
+        _ = service.Run(lifetime.Token);
+        StartReleaseChecks();
+        if (!background)
+        {
+            Show();
+            Program.Enter(Empty, 8);
+        }
+    }
+
     public void Restore()
     {
         if (closing) return;
@@ -203,11 +209,30 @@ internal partial class WatchWindow : Window
 
     void Page(bool settings)
     {
+        if (settings) RefreshStartup();
         Settings.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         Feed.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
         Gear.Content = settings ? "\uE72B" : "\uE713";
         Gear.ToolTip = settings ? "返回提醒" : "设置";
         Program.Enter(settings ? Settings : Feed, 9);
+    }
+
+    void ToggleStartup(object sender, RoutedEventArgs e)
+    {
+        if (loadingStartup) return;
+        bool changed = startup.Set(AutoStart.IsChecked == true);
+        RefreshStartup();
+        if (!changed) StartupHint.Text = "无法更改开机自启，请检查 Windows 权限后重试。";
+    }
+
+    void RefreshStartup()
+    {
+        var enabled = startup.Enabled;
+        loadingStartup = true;
+        AutoStart.IsChecked = enabled == true;
+        loadingStartup = false;
+        AutoStart.IsEnabled = enabled.HasValue;
+        StartupHint.Text = enabled.HasValue ? "登录 Windows 后在托盘中接收提醒。" : "无法读取开机自启设置。";
     }
 
     void SystemChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e) =>
@@ -280,7 +305,7 @@ internal partial class WatchWindow : Window
                 cloudMail ? "更换邮箱后，需重新确认收件地址。" : "保存后可查看日报是否启用。";
         else
             MailHint.Text = address.Length == 0 ? "日报已关闭。填写邮箱并保存可设置收件地址。" :
-                cloudMail ? "云端日报已启用，电脑关机也会照常发送。" : "邮箱已保存，云端日报尚未启用。";
+                cloudMail ? string.Empty : "邮箱已保存，云端日报尚未启用。";
     }
 
     async void SaveAddress(object sender, RoutedEventArgs e)
@@ -316,7 +341,7 @@ internal partial class WatchWindow : Window
             pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var online = await service.Preview(wait.Token);
             var item = online ? await pending.Task.WaitAsync(wait.Token) :
-                new Alert("m56978893075", "maimai DX GOLD PASS ソルト", "53.96", "53.96", 1,
+                new Alert("m56978893075", "maimai DX GOLD PASS ソルト", "53.96",
                     "预览", "https://static.mercdn.net/thumb/item/jpeg/m56978893075_1.jpg?1795072763");
             await Display(item with { Kind = online ? "预览" : "本地预览", Title = item.Title.Replace("历史样例 · ", "") });
         }
@@ -370,7 +395,7 @@ internal partial class WatchWindow : Window
         }
         try
         {
-            var title = $"{item.Kind} · {AlertCard.PriceSummary(item)}";
+            var title = $"{item.Kind} · {card.Price.Text}";
             var content = new XElement("binding", new XAttribute("template", "ToastGeneric"),
                 new XElement("text", title), new XElement("text", item.Title));
             if (path != null)

@@ -35,10 +35,7 @@
      <TextBlock DockPanel.Dock="Right" x:Name="Stamp" Foreground="{DynamicResource Sub}" FontSize="12" VerticalAlignment="Center"/>
     </DockPanel>
     <TextBlock x:Name="Product" Grid.Row="1" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="21" LineStackingStrategy="BlockLineHeight" MaxHeight="42" Margin="0,7,0,5" FontSize="15" FontWeight="SemiBold"/>
-    <WrapPanel Grid.Row="2">
-     <TextBlock x:Name="Price" Foreground="{DynamicResource Accent}" FontSize="21" FontWeight="Bold"/>
-     <TextBlock x:Name="Unit" Margin="9,0,0,3" VerticalAlignment="Bottom" Foreground="{DynamicResource Sub}" FontSize="13" Visibility="Collapsed"/>
-    </WrapPanel>
+    <TextBlock x:Name="Price" Grid.Row="2" Foreground="{DynamicResource Accent}" FontSize="21" FontWeight="Bold"/>
    </Grid>
    <TextBlock Grid.Column="2" Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Sub}"/>
   </Grid>

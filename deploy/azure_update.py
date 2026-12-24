@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-BASES = ("86c7b42", "5485e14", "eaa6c4e", "d72e343", "d9ffda9", "b967c90")
+BASES = ("86c7b42", "5485e14", "eaa6c4e", "d72e343", "d9ffda9", "b967c90", "feb7007")
 sys.path.insert(0, str(ROOT))
 from deploy.update_service import MODULES, fingerprint
 
@@ -89,7 +89,7 @@ except OSError:
              "systemctl is-active --quiet mercari-watch.service caddy", "echo WATCH-READY"]
     output = response_lines(vm, group, name, lines)
     for line in output:
-        if re.fullmatch(r"WATCH-(MODULE (server|store|monitor|invites)\.py (different|\d) \d+|PYTHON \d \d+|SMTP (ready|unavailable|unknown)|READY)", line):
+        if re.fullmatch(r"WATCH-(MODULE (server|store|monitor|invites|rules)\.py (different|\d) \d+|PYTHON \d \d+|SMTP (ready|unavailable|unknown)|READY)", line):
             print(line, flush=True)
     if "WATCH-READY" not in output:
         raise RuntimeError("Diagnostics incomplete")

@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from aiohttp.test_utils import TestClient, TestServer
 
 from monitor import Monitor
-from rules import Listing, match_cards, quote
+from rules import Listing, classify, quote
 from server import app_for
 from store import CHINA, connect, day_window, lookup, put, record, report_ids
 
@@ -23,54 +23,90 @@ CARD = Listing("m10000000000", "maimai DX GOLD PASS ソルト", "", 1500)
 
 
 class Rules(unittest.TestCase):
-    def test_mixed(self):
-        mixed = replace(CARD, title="maimai でらっくすパス 5枚セット",
-                        description="ソルト2枚\nアシッド×1\nリズ 1枚\nラズ 1枚\nソルト缶バッジ 2枚", yen=6000)
+    def test_confirmed_targets_regardless_of_price_or_quantity(self):
+        mixed = replace(CARD, title="maimai でらっくすパス まとめ売り",
+                        description="ソルトあり\nアシッド×1\nリズ 1枚\nラズ 1枚\nソルト缶バッジ 2枚", yen=60000)
         q = quote(mixed, RATE, CONFIG)
-        self.assertEqual((q["count"], q["unit"], q["total"], q["ok"]), (4, "60.00", "240.00", True))
-        self.assertFalse(quote(replace(mixed, yen=6001), RATE, CONFIG)["ok"])
-        self.assertTrue(quote(CARD, RATE, CONFIG)["ok"])
-        self.assertFalse(quote(CARD, Decimal("0.040001"), CONFIG)["ok"])
+        self.assertEqual((q["roles"], q["yen"], q["total"]), (["Acid", "Lis", "Salt"], 60000, "2400.00"))
+        for key in ("unit", "count", "ok"):
+            self.assertNotIn(key, q)
+        self.assertEqual(quote(CARD, Decimal("0.040001"), CONFIG)["total"], "60.00")
+        for title, desc, expected in [
+            ("maimai ＤＸ ＦＲＥＥＤＯＭ ＰＡＳＳ", "キャラクター：リズ", ["Lis"]),
+            ("でらパス Salt・Acid・Lis 3枚セット", "", ["Acid", "Lis", "Salt"]),
+            ("maimai DX PASS ソルト", "10枚セット まとめ売り", ["Salt"]),
+            ("maimai DX PASS 幼少アシッドあり 10枚セット", "", ["Acid"]),
+            ("maimai DX PASS SET", "ソルトも入っています。バラ売り不可", ["Salt"]),
+            ("maimai DX PASS ソルト", "キャラクター：ソルト", ["Salt"]),
+            ("maimai DX PASS ソルト 傷なし", "汚れはありません", ["Salt"]),
+            ("maimai DX PASS セット", "ソルト 売り切れ\nリズ", ["Lis"]),
+        ]:
+            with self.subTest(title=title):
+                self.assertEqual(classify(replace(CARD, title=title, description=desc), CONFIG), expected)
+        # Existing deployments can retain their old role table without a budget filter.
+        old = {"maimai": {"dx_pass": {"roles": {"Salt": 1}}}}
+        self.assertEqual(quote(mixed, RATE, old)["roles"], ["Salt"])
 
-    def test_alias_and_description(self):
-        self.assertEqual(match_cards("maimai ＤＸ ＦＲＥＥＤＯＭ ＰＡＳＳ", "キャラクター：リズ"), {"Lis":1})
-        self.assertEqual(match_cards("でらパス Salt・Acid・Lis 3枚セット", ""), {"Salt":1,"Lis":1,"Acid":1})
-        self.assertEqual(match_cards(CARD.title, "キャラクター：ソルト"), {"Salt":1})
-        for name in ("7sRef", "ラズ", "プリズム", "ソルト キーホルダー", "リズ まとめ売り", "幼少アシッドあり 10枚セット"):
-            self.assertFalse(match_cards("maimai DX PASS "+name, ""), name)
-
-    def test_no_guess_from_bundle_total(self):
-        self.assertFalse(match_cards("maimai DX PASS ソルト", "10枚セット まとめ売り"))
-        self.assertEqual(match_cards("maimai DX PASS ソルト・リズ 2枚セット", ""), {"Salt":1,"Lis":1})
+    def test_digest_only_or_ignored(self):
+        for title, desc in [
+            ("maimai DX PASS まとめ売り", ""),
+            ("でらパス 7sRef セット", "写真をご覧ください"),
+            ("maimai DX PASS", "10枚セット\n検索用：ソルト アシッド"),
+            ("maimai DX PASS set", "画像の通りです"),
+        ]:
+            self.assertEqual(classify(replace(CARD, title=title, description=desc), CONFIG), [], title)
+        for name in ("7sRef", "ラズ", "プリズム", "ソルト キーホルダー", "ランダム ソルト",
+                     "ソルトを除く", "ソルトなし", "ソルト 売り切れ", "アクリルセット", "1枚", "ラズ・しゃま 2枚セット"):
+            self.assertIsNone(classify(replace(CARD, title="maimai DX PASS "+name), CONFIG), name)
+        for item in (replace(CARD, available=False), replace(CARD, yen=0),
+                     replace(CARD, title="maimai ソルト セット"),
+                     replace(CARD, title="maimai DX PASS セット", description="ソルトは含まれていません"),
+                     replace(CARD, title="maimai DX PASS セット", description="ランダムで1枚\nリズ\nソルト"),
+                     replace(CARD, title="maimai DX PASS ソルト", description="ソルト 売切れ")):
+            self.assertIsNone(quote(item, RATE, CONFIG))
 
     def test_history(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = str(Path(td) / "watch.db")
-            db = connect(path)
-            def price(n, rate=RATE):
-                return record(db, replace(CARD, yen=n), 101, rate, CONFIG)
-            self.assertIsNone(price(2000))
-            self.assertIsNone(price(2000, Decimal("0.02")))
-            self.assertIsNone(price(1600))
-            self.assertEqual(price(1500)["kind"], "降价")
-            db.close()
-            db = connect(path)
-            self.assertIsNone(price(1500))
-            self.assertIsNone(price(1550))
-            self.assertIsNone(price(1700))
-            self.assertEqual(price(1490)["kind"], "降价")
-            self.assertEqual(lookup(db,CARD.id)["first_yen"],2000)
-            db.close()
+        td = self.enterContext(tempfile.TemporaryDirectory())
+        path = str(Path(td) / "watch.db")
+        db = connect(path)
+        self.addCleanup(db.close)
+
+        def price(n, rate=RATE):
+            return record(db, replace(CARD, yen=n), 101, rate, CONFIG)
+
+        self.assertEqual(price(2000)["kind"], "上新")
+        self.assertIsNone(price(2000, Decimal("0.02")))
+        self.assertEqual(price(1800)["kind"], "降价")
+        self.assertEqual(price(1600)["kind"], "降价")
+        db.close()
+        db = connect(path)
+        self.addCleanup(db.close)
+        self.assertIsNone(price(1600))
+        self.assertIsNone(price(1700))
+        self.assertEqual(price(1650)["kind"], "降价")
+        self.assertEqual(lookup(db, CARD.id)["first_yen"], 2000)
+
+    def test_set_confirmed_later_notifies_once(self):
+        db = connect(":memory:")
+        self.addCleanup(db.close)
+        bundle = replace(CARD, title="maimai DX PASS セット")
+        self.assertIsNone(record(db, bundle, 100, RATE, CONFIG))
+        self.assertIsNone(record(db, replace(bundle, yen=1400), 101, RATE, CONFIG))
+        named = replace(bundle, description="ソルト入り", yen=1400)
+        self.assertEqual(record(db, named, 102, RATE, CONFIG)["kind"], "上新")
+        self.assertIsNone(record(db, named, 103, RATE, CONFIG))
+        self.assertEqual(record(db, replace(named, yen=1300), 104, RATE, CONFIG)["kind"], "降价")
 
     def test_seed_and_new(self):
         db = connect(":memory:")
         self.addCleanup(db.close)
         self.assertIsNone(record(db, CARD, 100, RATE, CONFIG, baseline=True))
-        self.assertIsNone(record(db, replace(CARD, yen=1200), 101, RATE, CONFIG))
+        self.assertEqual(record(db, replace(CARD, yen=1200), 101, RATE, CONFIG)["kind"], "降价")
         new = replace(CARD, id="m10000000001")
-        self.assertEqual(record(db, new, 102, RATE, CONFIG)["kind"],"上新")
-        for n in [1400,2000,1200]:
-            self.assertIsNone(record(db, replace(new, yen=n), 103, RATE, CONFIG))
+        self.assertEqual(record(db, new, 102, RATE, CONFIG)["kind"], "上新")
+        self.assertEqual(record(db, replace(new, yen=1400), 103, RATE, CONFIG)["kind"], "降价")
+        self.assertIsNone(record(db, replace(new, yen=1200, available=False), 104, RATE, CONFIG))
+        self.assertEqual(lookup(db, new.id)["track"], 0)
 
     def test_day(self):
         end = int(datetime(2026,12,21,9,tzinfo=CHINA).timestamp())
@@ -91,6 +127,25 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         self.monitor.rate = RATE
         self.monitor.refresh_after = time.time()+1000
 
+    async def test_upgrade_restores_checks_without_new_alerts(self):
+        db = connect(":memory:")
+        self.addCleanup(db.close)
+        now = int(time.time())
+        recent = replace(CARD, yen=6000)
+        for key, age in ((recent.id, 86400), ("m20000000002", 15*86400)):
+            record(db, replace(recent, id=key), now-age, RATE, CONFIG)
+        with db:
+            db.execute("UPDATE products SET track=0")  # Legacy state after 上新
+            db.execute("DELETE FROM events")
+        market = Mock(detail=AsyncMock(return_value=replace(recent, yen=5900)))
+        watch = Monitor(db, CONFIG, market)
+        watch.rate = RATE
+        self.assertEqual(lookup(db, "m20000000002")["track"], 0)
+        self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone()[0], 0)
+        await watch.recheck()
+        market.detail.assert_awaited_once_with(recent.id)
+        self.assertEqual([tuple(r) for r in db.execute("SELECT kind, yen FROM events")], [("降价", 5900)])
+
     async def test_late_seed_and_search_failure(self):
         self.monitor.market.search = AsyncMock(side_effect=OSError())
         with self.assertRaises(RuntimeError):
@@ -102,7 +157,7 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
             self.db.execute("UPDATE products SET checked=0")
         await self.monitor.recheck()
         self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], 0)
-        self.assertEqual(lookup(self.db,CARD.id)["track"],0)
+        self.assertEqual(lookup(self.db,CARD.id)["track"],1)
 
     async def test_await_detail_before_alerting(self):
         self.monitor.market.search = AsyncMock(return_value=[])
@@ -133,7 +188,7 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         await self.monitor.recheck()
         self.assertEqual(self.monitor.market.detail.await_count, 2)
         self.assertEqual(self.monitor.new_events, 0)
-        self.assertEqual(lookup(self.db, CARD.id)["track"], 0)
+        self.assertEqual(lookup(self.db, CARD.id)["track"], 1)
 
     async def test_partial_search_and_recovery(self):
         count = len(CONFIG["monitor"]["search"])
@@ -169,7 +224,8 @@ class Pipeline(unittest.IsolatedAsyncioTestCase):
         for delay in (0, 60, 120):
             await self.monitor.reports(end+delay,send)
         self.assertEqual(send.call_count,2)
-        self.assertIn("共 1 件",send.call_args.args[2])
+        self.assertIn("共 2 件",send.call_args.args[2])
+        self.assertIn("¥64.00", send.call_args.args[2])
         self.assertIn("/item/0",send.call_args.args[2])
         self.assertIn("有 1 件商品暂时无法核实状态", send.call_args.args[2])
         self.assertIn("云端监控未覆盖整个时段", send.call_args.args[2])

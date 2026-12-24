@@ -1,4 +1,4 @@
-# 仅服务器端维护。预算按角色、品类、IP 的顺序查找。
+# 统一在服务器上维护检索词和目标角色。
 [monitor]
 search = ["maimai", "でらっくすパス", "でらパス", "maimai DX PASS", "デラックスパス maimai"]
 interval_seconds = 30
@@ -6,13 +6,5 @@ recheck_seconds = 1800
 recheck_days = 14
 recheck_batch = 4
 
-[maimai]
-budget = 60
-
 [maimai.dx_pass]
-budget = 60
-
-[maimai.dx_pass.roles]
-Salt = 60
-Acid = 60
-Lis = 60
+roles = ["Salt", "Acid", "Lis"]

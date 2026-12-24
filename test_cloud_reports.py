@@ -1,5 +1,6 @@
 """Independent cloud delivery tests. No desktop, mail or market connection."""
 import asyncio
+from dataclasses import replace
 import hashlib
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from monitor import Monitor, mail_ready
 from server import app_for
-from store import connect, day_window, put
+from store import connect, day_window, put, record
 from test_watch import CARD, CONFIG, RATE
 
 
@@ -86,6 +87,29 @@ class CloudReports(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("未计入", message.get_content())
         await self.monitor.reports(self.end+86400)
         self.assertEqual(self.smtp.send_message.call_count, 2)
+
+    async def test_digest_separates_and_rechecks_unnamed_sets(self):
+        bundle = replace(CARD, id="m11111111111", title="maimai DX PASS まとめ売り", yen=11000)
+        sold = replace(bundle, id="m22222222222")
+        target = replace(CARD, yen=12000)
+        for item in (bundle, sold, target, replace(bundle, yen=10500)):
+            record(self.db, item, self.end-50, RATE, CONFIG)
+        self.restart()
+        latest = {target.id: target, bundle.id: replace(bundle, yen=10000), sold.id: replace(sold, available=False)}
+        self.monitor.market.detail = AsyncMock(side_effect=latest.__getitem__)
+        await self.monitor.reports(self.end)
+        self.assertEqual(self.monitor.market.detail.await_count, 3)
+        body = self.smtp.send_message.call_args.args[0].get_content()
+        self.assertIn("共 2 件", body)
+        confirmed, uncertain = body.split("角色未明确的套装（仅日报）")
+        self.assertIn(target.url, confirmed)
+        self.assertIn("¥480.00", confirmed)
+        self.assertIn(bundle.url, uncertain)
+        self.assertEqual(body.count(bundle.url), 1)
+        self.assertIn("10,000 日元", uncertain)
+        self.assertIn("¥400.00", uncertain)
+        for text in (sold.url, "每张", "预算", "有效单价"):
+            self.assertNotIn(text, body)
 
     async def test_recipient_changed_during_recheck(self):
         with self.db:

@@ -109,7 +109,7 @@ async def recheck(ids):
             # Market.detail handles retries. An unknown result defers this edition.
             item = await market.detail(key)
             result = quote(item, rate, config)
-            if result and result["ok"]:
+            if result:
                 result["title"] = " ".join(result["title"].split())[:200]
                 items.append(result)
     finally:
@@ -179,11 +179,11 @@ def run(folder, args, now):
             return {"status": "settings_changed"}
         lines = report_body(day, items).splitlines()
         if records is None:
-            lines[1] = f"本机收到的提醒中，复查时仍在售且符合预算的商品共 {len(items)} 件。"
+            lines[1] = f"本机收到的提醒中，复查时仍在售的商品共 {len(items)} 件。"
             note = "本机仅记录了部分时段，离线期间可能有遗漏。" if gaps else "本机记录可能有遗漏。"
             lines.insert(1, f"云端记录不可用，本期仅汇总本机提醒。{note}")
         elif partial:
-            lines[1] = f"云端记录的提醒中，复查时仍在售且符合预算的商品共 {len(items)} 件。"
+            lines[1] = f"云端记录的上新和降价中，复查时仍在售的商品共 {len(items)} 件。"
             lines.insert(1, "云端仅记录了部分时段，可能有遗漏。")
         receipt = secrets.token_hex(16)
         with db:

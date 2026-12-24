@@ -1,16 +1,22 @@
 # 机主云端日报
 
-虚拟机上的 `mercari-watch.service` 在启动时同时运行商品采集与日报任务。启用后每天北京时间 09:00 开始复核，完成后从机主选择的 Gmail、QQ 或 163 邮箱以「好价bot」署名投递。统计前一天 09:00（含）至当天 09:00（不含）的真实上新和降价，按商品编号去重。离线期间仍有云端记录。发信前检查在售状态、预算和收件地址，未核实的商品不列入结果。采集不完整或复核有遗漏时会提示。没有符合商品也发一份。
+虚拟机上的 `mercari-watch.service` 在启动时同时运行商品采集与日报任务。启用后每天北京时间 09:00 开始复核，完成后从机主选择的 Gmail、QQ 或 163 邮箱以「好价bot」署名投递。统计前一天 09:00（含）至当天 09:00（不含）的真实上新和降价，按商品编号去重。离线期间仍有云端记录。发信前复查在售状态、商品内容和收件地址，无法核实状态的商品不列入结果。按「已确认目标角色」和「角色未明确的套装」分别列出日元售价及人民币总价。后一类只进入机主日报，应用不收这类上新或降价。采集不完整或复核有遗漏时会提示。没有符合商品也发一份。
 
 仅机主的已绑定邮箱可投递。设置中清空邮箱并保存可关闭。更换邮箱后先在设置中核对地址，确认新地址后重新绑定。朋友无法调用机主的日报接口或使用机主的发件账号。服务器应保持运行。请勿向运行中的实例重复部署初始 ARM 模板。
 
 ## 配置与更换授权
 
-已启用的日报无需每天配置。迁移或更换授权时，维护工作站需有 Azure 维护环境及仓库外的 `PRIVATE`，其中 `daily-sender.txt` 只存已确认的发件地址。原收件人摘要和本机投递收据见[本机记录](LOCAL-DIGEST.md)。若本机一直未绑定，或面向新地址重新授权，先在应用设置保存该地址，确认本人授权后执行 `python local_digest.py pin`。原有绑定沿用即可。
+项目暂停期间云端发信已停用。恢复时先确认机主收件地址，再重新配置发信授权。日常开发不依赖下列私人文件。维护时在仓库同级新建 `PRIVATE` 文件夹，单独保管这些资料。
+
+- `azure.json` 需按自己的 Azure 环境填写 `tenantId`、`subscriptionId`、`resourceGroupName`、`name` 和 `vmResourceId`。诊断关机计划另需 `scheduleResourceId`。首次授权由交互登录生成本机记录。
+- `connection.txt` 供机主绑定工具使用，第 2 行为服务 HTTPS 地址，第 5 行为机主密钥。客户端机主身份使用当前 Windows 用户保护的 `connection.dat`，需另行恢复。新部署先通过机主接口设置并核实收件地址。
+- 发信端配置使用 `daily-sender.txt`，只存已确认的发件地址。原收件人摘要和本机投递收据见[本机记录](LOCAL-DIGEST.md)。若本机一直未绑定，或面向新地址重新授权，先在应用设置保存该地址，确认本人授权后执行 `python local_digest.py pin`。原有绑定沿用即可。
 
 ```powershell
 . .\dev.ps1
+py -3.13 -m venv .tools\az-ops
 $ops = '.\.tools\az-ops\Scripts\python.exe'
+& $ops -m pip install azure-identity azure-mgmt-compute cryptography
 & $ops .\deploy\azure_update.py diagnose
 & $ops .\deploy\mail_setup.py --check
 & $ops .\deploy\mail_setup.py

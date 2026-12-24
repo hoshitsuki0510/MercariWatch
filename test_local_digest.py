@@ -102,9 +102,10 @@ class Digest(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.command()
         market.return_value.close.assert_awaited_once()
-        detail.side_effect = [replace(CARD, available=False), replace(CARD, yen=1501), CARD]
+        detail.side_effect = [replace(CARD, available=False), replace(CARD, id="m10000000001", yen=1501), CARD]
         report = self.command()
-        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["count"], 2)
+        self.assertIn("¥60.04", report["body"])
         self.assertIn(CARD.url, report["body"])
         self.assertIn("¥60.00", report["body"])
 

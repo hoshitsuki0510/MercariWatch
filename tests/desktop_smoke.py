@@ -77,10 +77,11 @@ async def exercise(feed, images, key, mode):
                     await asyncio.sleep(0.1)
                 for queue in list(feed.clients):
                     queue.put_nowait(feed.status())
-                    queue.put_nowait(dict(id="m11111111111", kind="上新", title="maimai でらっくす PASS カード まとめ売り 限定デザイン コレクション",
+                    # Legacy servers include unit/count. Current servers only supply totals.
+                    queue.put_nowait(dict(id="m11111111111", kind="上新", title="maimai でらっくす PASS カード ソルト まとめ売り 限定デザイン コレクション",
                                           unit="49.80", total="149.40", count=3, image=""))
                     queue.put_nowait(dict(id="m56978893075", kind="降价", title="maimai DX GOLD PASS ソルト",
-                                          unit="53.92", total="53.92", count=1,
+                                          total="53.92", yen=1200,
                                           image="https://static.mercdn.net/thumb/item/jpeg/m56978893075_1.jpg?1795072763"))
                 if await asyncio.wait_for(process.wait(), 45):
                     raise RuntimeError(mode)

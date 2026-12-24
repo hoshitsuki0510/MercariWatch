@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 record Connection(string Address, string Key);
 record Preferences(string Email, bool Mail, bool DigestEvents = false);
-record Alert(string? Id, string Title, string Unit, string Total, int Count,
+record Alert(string? Id, string Title, string Total,
              string Kind, string Image, long LastUpdate = 0, bool Retrying = false);
 
 sealed class Subscription(string folder, string package)

@@ -20,3 +20,14 @@ obj/
 dist/
 *.user
 .DS_Store
+
+# Local operations and exported credentials
+archive/
+connection.txt
+azure-login.json
+azure.json
+daily-sender.txt
+.env.*
+*.7z
+*.pub
+*.nocae

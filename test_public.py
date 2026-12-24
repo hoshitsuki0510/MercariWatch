@@ -43,7 +43,7 @@ class PublicStream(unittest.IsolatedAsyncioTestCase):
             self.watch.save(fresh)
             self.assertEqual(await friend.receive_json(timeout=2), {
                 "id": fresh.id, "kind": "上新", "title": fresh.title, "image": fresh.image,
-                "url": fresh.url, "count": 1, "unit": "56.00", "total": "56.00"})
+                "url": fresh.url, "yen": 1400, "total": "56.00"})
             queue.put_nowait({"kind": "降价", "id": tracked.id, "email": "owner@example.org",
                               "digest": ["private"], "title": {"email": "private"}})
             self.assertEqual(await friend.receive_json(timeout=2), {"kind": "降价", "id": tracked.id})
@@ -51,7 +51,23 @@ class PublicStream(unittest.IsolatedAsyncioTestCase):
         async with self.client.ws_connect("/public/live") as friend:
             self.watch.save(replace(tracked, yen=1400))
             price = await friend.receive_json(timeout=2)
-            self.assertEqual((price["kind"], price["unit"]), ("降价", "56.00"))
+            self.assertEqual((price["kind"], price["total"]), ("降价", "56.00"))
+
+    async def test_unidentified_set_skips_both_live_feeds_even_on_reduction(self):
+        bundle = replace(self.item, id="m10000000004", title="maimai DX PASS まとめ売り", yen=12000)
+        async with self.client.ws_connect("/public/live") as friend, \
+                   self.client.ws_connect("/live", headers=self.headers) as owner:
+            for yen in (12000, 12000, 11000):
+                self.watch.save(replace(bundle, yen=yen))
+            self.watch.save(replace(self.item, yen=9000))
+            self.watch.save(replace(self.item, yen=8500))
+            for ws in (owner, friend):
+                for kind in ("上新", "降价"):
+                    event = await ws.receive_json(timeout=2)
+                    self.assertEqual((event["id"], event["kind"]), (self.item.id, kind))
+            self.assertEqual(self.watch.new_events, 2)
+            events = self.db.execute("SELECT yen FROM events WHERE id=? ORDER BY seq", (bundle.id,))
+            self.assertEqual([r["yen"] for r in events], [12000, 11000])
 
     async def test_preview_is_private_throttled_and_never_recorded(self):
         async with self.client.ws_connect("/public/live") as first, \

@@ -5,6 +5,9 @@ using System.Text.Json;
 using System.Net;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using Microsoft.Win32;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml.Linq;
@@ -52,7 +55,11 @@ static class Smoke
         var github = new GitHub();
         var updater = new Releases(github, Path.Combine(root, "downloads"));
         string? launched = null;
-        var w = new WatchWindow(root, root, toasts.Add, updater, path => launched = path);
+        // This isolated registry path is never processed by Windows at sign-in.
+        var testKey = $@"Software\MercariWatch-Smoke-{Guid.NewGuid():N}";
+        var executable = Path.Combine(root, "煤炉 好价", "MercariWatch.exe");
+        var startup = new StartupRegistration(executable, testKey);
+        var w = new WatchWindow(root, root, startup, toasts.Add, updater, path => launched = path);
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         async Task Snapshot(string file)
         {
@@ -67,10 +74,18 @@ static class Smoke
             using var stream = File.Create(Path.Combine(images, file + ".png"));
             encoder.Save(stream);
         }
-        w.ContentRendered += async (_, _) =>
+        app.Startup += async (_, _) =>
         {
             try
             {
+                w.Start(background: !friend);
+                if (!friend)
+                {
+                    await Until(() => w.Email.IsEnabled, "owner connected in tray");
+                    Require(!w.IsVisible, "sign-in launch remains hidden");
+                    w.Restore();
+                }
+                await Until(() => w.IsVisible && w.IsLoaded, "window visible");
                 Console.WriteLine("DPI " + VisualTreeHelper.GetDpi(w).PixelsPerInchX);
                 await Until(() => w.CheckButton.IsEnabled && w.UpdateBanner.IsVisible, "new release");
                 if (friend)
@@ -80,6 +95,7 @@ static class Smoke
                     Press(w.Preview);
                     await Until(() => w.Cards.Children.OfType<AlertCard>().Any(c => c.Kind.Text == "本地预览"),
                         "distinguish offline preview");
+                    Require(((AlertCard)w.Cards.Children[0]).Price.Text == "¥53.96", "offline preview total");
                     Press(w.Gear);
                     Press(((AlertCard)w.Cards.Children[0]).Dismiss);
                     Require(w.Empty.IsVisible, "empty after dismissing local preview");
@@ -90,6 +106,8 @@ static class Smoke
                     Require(!w.Problem.IsVisible, "automatic reconnect");
                     Press(w.Gear);
                     Require(!w.MailPanel.IsVisible && !File.Exists(profile) && !File.Exists(Path.Combine(root,"device.dat")), "no account");
+                    await Until(() => w.AutoStart.IsVisible, "startup toggle visible to friends");
+                    Require(w.AutoStart.IsEnabled && w.AutoStart.IsChecked == false, "startup off by default");
                     await Snapshot("friend-update");
                     Require(Releases.Notes(new Version(254,0,1)) == "https://github.com/hoshitsuki0510/MercariWatch/releases/tag/v254.0.1", "release page");
                     Press(w.Later);
@@ -142,21 +160,36 @@ static class Smoke
                 await Snapshot("empty");
                 Press(w.Gear);
                 Press(w.Light);
-                async Task SetAddress(string address, string status)
+                Require(w.AutoStart.IsEnabled && w.AutoStart.IsChecked == false, "default startup setting");
+                var toggle = (IToggleProvider)new ToggleButtonAutomationPeer(w.AutoStart);
+                toggle.Toggle();
+                using (var entry = Registry.CurrentUser.OpenSubKey(testKey))
+                {
+                    Require((string?)entry?.GetValue("MercariWatch") == $"\"{executable}\" --tray", "quoted startup command");
+                    Require(new StartupRegistration(executable, testKey).Enabled == true, "persist startup");
+                }
+                Press(w.Gear);
+                Press(w.Gear);
+                Require(w.AutoStart.IsChecked == true, "reload startup");
+                async Task SetAddress(string address, string? status = null)
                 {
                     w.Email.Text = address;
                     Require(w.Save.IsEnabled, "edit");
                     Press(w.Save);
                     await Until(() => w.Email.IsEnabled && !w.Save.IsEnabled, "save");
-                    Require(w.Email.Text == address && w.MailHint.Text.Contains(status), "cloud mail status");
+                    Require(w.Email.Text == address, "saved email");
+                    Require(status == null ? w.MailHint.Visibility == Visibility.Collapsed :
+                        w.MailHint.IsVisible && w.MailHint.Text.Contains(status), "cloud mail status");
                 }
                 Require(w.MailHint.Text.Contains("已关闭"), "empty recipient");
-                await SetAddress("reader@example.org", "云端日报已启用");
-                Require(w.MailHint.Text.Contains("电脑关机"), "independent delivery");
+                await SetAddress("reader@example.org");
                 await SetAddress("changed@example.org", "尚未启用");
                 await SetAddress("", "已关闭");
-                await SetAddress("reader@example.org", "云端日报已启用");
+                await SetAddress("reader@example.org");
                 await Snapshot("settings");
+                toggle.Toggle();
+                using (var entry = Registry.CurrentUser.OpenSubKey(testKey))
+                    Require(w.AutoStart.IsChecked == false && entry?.GetValue("MercariWatch") == null, "remove startup");
                 Press(w.Gear);
                 await Until(() => toasts.Count >= 2, "feed");
                 Require(toasts.Count == 2 && toasts.All(x => !x.ToString().Contains("测试") &&
@@ -165,12 +198,9 @@ static class Smoke
                 Require(w.Cards.Children.Count == 2 && w.Cards.Children.OfType<AlertCard>().Any(c => c.Picture.Source != null), "photo");
                 var single = w.Cards.Children.OfType<AlertCard>().Single(c => c.Kind.Text == "降价");
                 var pack = w.Cards.Children.OfType<AlertCard>().Single(c => c.Kind.Text == "上新");
-                Require(single.Price.Text == "¥53.92" && !single.Unit.IsVisible, "one price for a single");
-                Require(pack.Price.Text == "¥149.40" && pack.Unit.IsVisible &&
-                    pack.Unit.Text.Contains("3 张") && pack.Unit.Text.Contains("¥49.80"), "bundle prices");
+                Require(single.Price.Text == "¥53.92" && pack.Price.Text == "¥149.40", "totals for new and legacy payloads");
                 var headings = toasts.Select(x => x.Descendants("text").First().Value).ToList();
-                Require(headings.Contains("降价 · ¥53.92") &&
-                    headings.Any(s => s.Contains("3 张") && s.Contains("149.40") && s.Contains("49.80")), "toast prices");
+                Require(headings.Contains("降价 · ¥53.92") && headings.Contains("上新 · ¥149.40"), "toast totals");
                 await Snapshot("feed");
                 if (Environment.GetEnvironmentVariable("MW_SMOKE_INTERACTIVE") == "1")
                 {
@@ -197,12 +227,13 @@ static class Smoke
                 Require(w.Cards.Children.Count == 0 && w.Empty.IsVisible, "empty after last dismissal");
                 var entries = Directory.GetFiles(Path.Combine(root, "events")).SelectMany(File.ReadAllLines).ToList();
                 Require(entries.Count(s => !s.EndsWith(" -")) == 2 && entries.Any(s => s.EndsWith(" -")), "journal");
-                Console.WriteLine("Owner, cloud mail changes, card images, toast XML, labels and journal passed.");
+                Console.WriteLine("Tray startup, opt-in, owner, cloud mail changes, card images, totals, toast XML and journal passed.");
                 app.Shutdown(0);
             }
             catch (Exception ex) { Console.WriteLine(ex); app.Shutdown(1); }
         };
-        return app.Run(w);
+        try { return app.Run(); }
+        finally { Registry.CurrentUser.DeleteSubKey(testKey, throwOnMissingSubKey: false); }
     }
 }
 

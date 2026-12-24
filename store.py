@@ -4,7 +4,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from rules import Listing, quote
+from rules import Listing, classify, quote
 
 CHINA = ZoneInfo("Asia/Shanghai")
 
@@ -57,36 +57,45 @@ def unpack(row):
     return Listing(**json.loads(row["info"]))
 
 
+def resume_tracking(db, config, now):
+    """Reclassify recent, previously silent listings once. Never replay their alerts."""
+    if read(db, "tracking_total_price"):
+        return
+    cutoff = now - config["monitor"]["recheck_days"] * 86400
+    rows = db.execute("""SELECT id, info FROM products
+                         WHERE track=0 AND available=1 AND first_at>=?""", (cutoff,))
+    ids = [(row["id"],) for row in rows if classify(unpack(row), config) is not None]
+    with db:
+        db.executemany("UPDATE products SET track=1 WHERE id=?", ids)
+        put(db, "tracking_total_price", 1)
+
+
 def record(db, item, now, rate, config, *, baseline=False, pending=False):
-    """Commit the observation and alert together, then publish only a new event."""
-    # A search summary can omit bundle details or a sale. Wait for a full listing.
+    """Record new listings and reductions, returning only live notifications."""
     result = None if pending else quote(item, rate, config)
     with db:
         old = lookup(db, item.id)
         first = old["first_alert"] if old else None
+        initial = baseline or (0 < item.created < int(read(db, "started", now)))
+        # 0 ignored, 1 check for reductions, 2/3 missing details for new/seed items.
+        track = int(result is not None)
         kind = None
-        first_seen = int(read(db, "started", now))
-        initial = baseline or (0 < item.created < first_seen)
-        if result and result["ok"]:
-            if not old and not initial:
-                kind = "上新"
-            elif old and old["track"] == 2 and not initial and not first:
-                kind = "上新"
-            elif old and old["last_yen"] > item.yen and first != "上新" and old["track"] == 1:
-                kind = "降价"
-        # 0: silent, 1: watch reductions, 2/3: pending details for new/seeded items.
-        track = 0
         if pending:
             track = 3 if initial or (old and old["track"] == 3) else 2
-        elif result and first != "上新" and kind != "上新":
-            watched = old and old["track"] == 1
-            newly_priced = not old or old["track"] in (2, 3)
-            if watched or (newly_priced and not result["ok"]) or first == "降价":
-                track = 1
-        if old and not old["available"]:
-            kind = None
+        elif result and (not old or old["available"]):
+            if not initial and (not old or old["track"] == 2):
+                kind = "上新"
+            elif old and old["track"] == 1 and old["last_yen"] > item.yen:
+                kind = "降价"
+            elif result["roles"] and first == "套装上新":
+                # The seller has now identified a target in a previously unnamed set.
+                kind = "上新"
         if kind:
+            if not result["roles"]:
+                kind = "套装" + kind
             result["kind"] = kind
+            if not first or (first == "套装上新" and result["roles"]):
+                first = kind
             db.execute("INSERT INTO events(id,at,kind,yen,payload) VALUES(?,?,?,?,?)",
                        (item.id, now, kind, item.yen, json.dumps(result, ensure_ascii=False)))
         db.execute("""
@@ -94,9 +103,9 @@ def record(db, item, now, rate, config, *, baseline=False, pending=False):
             ON CONFLICT(id) DO UPDATE SET
               last_yen=excluded.last_yen, checked=excluded.checked, available=excluded.available,
               first_alert=excluded.first_alert, track=excluded.track, info=excluded.info
-        """, (item.id, now, item.yen, item.yen, now, int(item.available), first or kind,
+        """, (item.id, now, item.yen, item.yen, now, int(item.available), first,
               track, json.dumps(dataclasses.asdict(item), ensure_ascii=False)))
-    return result if kind else None
+    return result if kind and result["roles"] else None
 
 
 def report_ids(db, end):
@@ -116,8 +125,12 @@ def report_body(day, items, *, partial=False, unknown=0):
         lines.append("云端监控未覆盖整个时段，可能有遗漏。")
     if unknown:
         lines.append(f"有 {unknown} 件商品暂时无法核实状态，未计入本期。")
-    lines.append(f"过去 24 小时的提醒中，复查时确认仍在售且符合预算的商品共 {len(items)} 件。")
-    for result in items:
-        lines.extend(["", result["title"], f'{result["count"]} 张 · 每张 ¥{result["unit"]} · 整套 ¥{result["total"]}',
-                      result["url"]])
+    lines.append(f"过去 24 小时上新或降价，复查时仍在售的商品共 {len(items)} 件。")
+    for confirmed, label in ((True, "已确认目标角色"), (False, "角色未明确的套装（仅日报）")):
+        section = [item for item in items if bool(item["roles"]) == confirmed]
+        if section:
+            lines.extend(["", f"【{label}】{len(section)} 件"])
+        for result in section:
+            lines.extend(["", result["title"], f'{result["yen"]:,} 日元 · 总价约 ¥{result["total"]}',
+                          result["url"]])
     return "\n".join(lines)
